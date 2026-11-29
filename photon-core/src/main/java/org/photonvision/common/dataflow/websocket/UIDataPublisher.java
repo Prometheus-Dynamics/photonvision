@@ -75,6 +75,8 @@ public class UIDataPublisher implements CVPipelineResultConsumer {
         if (result.styxResult != null) {
             // Eidos's own time for the frame (detection, poses), in the camera session.
             dataMap.put("detectMillis", result.styxResult.processingNanos() / 1e6);
+            // Which ISP made the picture this frame was detected on (PiSP or soft), per camera.
+            dataMap.put("madeBy", result.styxResult.madeByName());
             long[] stages = result.styxResult.stages();
             // NetworkTables has published this result (its consumer runs before this one).
             stages[StyxResult.STAGE_PUBLISHED] = StyxJNI.nowBoottimeNanos();

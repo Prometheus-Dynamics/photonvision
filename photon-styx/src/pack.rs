@@ -18,11 +18,18 @@
 //!   `requested` is 0 and the count 0 when no detection was asked for, and `found` is 0 with no
 //!   corners when the board was not seen).
 
-pub const VERSION: i32 = 4;
+pub const VERSION: i32 = 5;
 pub const STAGES: usize = 8;
 pub const MAX_TARGETS: usize = 64;
 pub const MAX_BOARD_CORNERS: usize = 1024;
-pub const HEADER_BYTES: usize = 4 + 8 + 8 + 8 + 4 + 4 + 4 + STAGES * 8;
+pub const HEADER_BYTES: usize = 4 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + STAGES * 8;
+
+/// What made the picture the record describes (`madeBy` in the header): 0 unknown, 1 the camera's
+/// frame, 2 the PiSP back end, 3 the soft ISP.
+pub const MADE_UNKNOWN: i32 = 0;
+pub const MADE_CAMERA: i32 = 1;
+pub const MADE_PISP: i32 = 2;
+pub const MADE_SOFT: i32 = 3;
 pub const MULTI_BYTES: usize = 4 + 4 + 8 + 8 + 7 * 8;
 pub const TARGET_BYTES: usize = 4 * 4 + 8 * 8 + 7 * 8 + 7 * 8 + 3 * 8 + 2 * 8;
 pub const BOARD_HEADER_BYTES: usize = 4 + 4 + 4;
@@ -71,6 +78,8 @@ pub struct FrameRecord {
     pub height: i32,
     pub multi: MultiRecord,
     pub targets: Vec<TargetRecord>,
+    /// The made-by code above.
+    pub made_by: i32,
     /// `Some` when a board detection was asked for on this frame.
     pub board: Option<BoardRecord>,
 }
@@ -105,6 +114,7 @@ pub fn encode(record: &FrameRecord) -> Vec<u8> {
     w.i32(record.width);
     w.i32(record.height);
     w.i32(targets.len() as i32);
+    w.i32(record.made_by);
     for &stage in &record.stages {
         w.i64(stage);
     }
@@ -164,6 +174,7 @@ mod tests {
             capture_nanos: 123_456,
             processing_nanos: 900,
             stages: [1, 2, 3, 4, 5, 6, 7, 8],
+            made_by: MADE_PISP,
             width: 1280,
             height: 800,
             multi: MultiRecord {
@@ -208,8 +219,8 @@ mod tests {
         );
         assert_eq!(i32_at(&bytes, 0), VERSION);
         assert_eq!(i32_at(&bytes, 36), 2); // target count
-        assert_eq!(i64::from_le_bytes(bytes[40..48].try_into().unwrap()), 1); // first stage
-        assert_eq!(i64::from_le_bytes(bytes[96..104].try_into().unwrap()), 8); // last stage
+        assert_eq!(i64::from_le_bytes(bytes[44..52].try_into().unwrap()), 1); // first stage
+        assert_eq!(i64::from_le_bytes(bytes[100..108].try_into().unwrap()), 8); // last stage
         let multi = HEADER_BYTES;
         assert_eq!(i32_at(&bytes, multi), 1);
         assert_eq!(f64_at(&bytes, multi + 16), 0.25);
@@ -231,6 +242,7 @@ mod tests {
             capture_nanos: 0,
             processing_nanos: 0,
             stages: [0; STAGES],
+            made_by: MADE_UNKNOWN,
             width: 0,
             height: 0,
             multi: MultiRecord::default(),
@@ -264,6 +276,7 @@ mod tests {
             capture_nanos: 0,
             processing_nanos: 0,
             stages: [0; STAGES],
+            made_by: MADE_UNKNOWN,
             width: 640,
             height: 480,
             multi: MultiRecord::default(),

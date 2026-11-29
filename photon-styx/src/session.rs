@@ -1,12 +1,11 @@
-//! One camera, read through the Styx service: its raw socket (the detection frames), its ISP
-//! output 1 socket `.isp1.sock` (the pyramid level, NV12 at 640x400, made by the PiSP back end),
-//! and its control socket (set controls, list cameras). The service owns the camera, so PV never
-//! opens a camera itself.
+//! One camera, read through the Styx service. Detection runs on ISP output 0 (the NV12 picture the
+//! PiSP back end or the soft ISP made, at the camera's full size), paired with ISP output 1 (the
+//! pyramid level, 640x400) by frame id: one ISP job publishes both, they share the raw frame's
+//! sequence, carry the same metadata and the same made-by. The control socket sets controls and
+//! lists cameras. PV never opens a camera itself.
 //!
-//! Each raw frame's metadata arrives as the socket frame's user bytes: all four hop stamps, the
-//! controls in force, and the made-by byte. The level of a raw frame shares its frame id (the
-//! ISP job's sequence is the raw frame's), so [`Pairer`] pairs them by id: a level with no
-//! matching raw frame is dropped, and a raw frame with no level is detected on the full frame.
+//! Each frame's metadata arrives as the socket frame's user bytes: all four hop stamps, the
+//! controls in force, and the made-by byte.
 //!
 //! The vision thread only detects: both streams are encoded on threads of their own, at most
 //! [`STREAM_FPS`] frames a second, only while someone watches, and from the newest frame only (a
@@ -321,6 +320,16 @@ pub struct HopStamps {
     pub queued: Option<u64>,
 }
 
+/// The record's made-by code (`pack::MADE_*`) for a frame's made-by.
+pub fn made_code(made: Option<MadeBy>) -> i32 {
+    match made {
+        None => pack::MADE_UNKNOWN,
+        Some(MadeBy::Camera) => pack::MADE_CAMERA,
+        Some(MadeBy::Pisp) => pack::MADE_PISP,
+        Some(MadeBy::Soft) => pack::MADE_SOFT,
+    }
+}
+
 /// The frame's hop stamps, from its metadata. A stamp of 0 on the wire is absent (Styx's
 /// `FrameHops::get`), and the record's stage is then 0, which the Java side reads as absent.
 pub fn frame_hops(meta: &FrameMetadata) -> HopStamps {
@@ -359,35 +368,42 @@ fn crop_of(meta: &FrameMetadata) -> Option<[i32; 4]> {
     }
 }
 
-/// The service's control writes a JNI control kind asks for. The Java side's units are kept
-/// (times, frames a second, kelvin, microseconds); Styx's are thousandths and millihertz.
+/// One write to the service: a standard control, or a 3A control by its name on the service's
+/// socket (the service's 3A loop owns those; it refuses them when its loop is off).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Write {
+    Standard(Control, ControlValue),
+    Named(&'static str, String),
+}
+
+/// The writes a JNI control kind asks for. The Java side's units are kept (times, frames a
+/// second, kelvin, microseconds); Styx's are thousandths and millihertz.
 ///
-/// The 3A loop's controls (AE off, EV, AWB off, red and blue gains) need the service's 3A loop
-/// (`aaa = true`), so those kinds are refused with the reason.
-pub fn controls_for(kind: i32, value: f64) -> Result<Vec<(Control, ControlValue)>, String> {
+/// The 3A controls are forwarded by name, so the service's 3A loop owns them:
+/// - AE off (`ae off`), EV (`ev`), AWB off (`awb off`), red and blue gain (`red_gain`, `blue_gain`):
+///   the service applies them when its loop is on (`aaa = true`) and refuses them with its
+///   reason when it is off. AE on and AWB on are standard controls (auto exposure and gain, auto
+///   white balance), which the service runs without its loop.
+pub fn writes_for(kind: i32, value: f64) -> Result<Vec<Write>, String> {
     let milli = |v: f64| (v * 1000.0).round().max(0.0) as u32;
+    let text = |v: f64| format!("{v}");
     Ok(match kind {
-        CONTROL_EXPOSURE_US => vec![(Control::Exposure, ControlValue::Manual(value.max(0.0) as u32))],
-        CONTROL_GAIN => vec![(Control::Gain, ControlValue::Manual(milli(value)))],
+        CONTROL_EXPOSURE_US => vec![Write::Standard(Control::Exposure, ControlValue::Manual(value.max(0.0) as u32))],
+        CONTROL_GAIN => vec![Write::Standard(Control::Gain, ControlValue::Manual(milli(value)))],
         CONTROL_AE if value != 0.0 => vec![
-            (Control::Exposure, ControlValue::Auto),
-            (Control::Gain, ControlValue::Auto),
+            Write::Standard(Control::Exposure, ControlValue::Auto),
+            Write::Standard(Control::Gain, ControlValue::Auto),
         ],
-        CONTROL_AE => {
-            return Err("AE off holds the last values: that needs the service's 3A loop (aaa = true)".into());
-        }
-        CONTROL_EV => return Err("EV needs the service's 3A loop (aaa = true)".into()),
-        CONTROL_FPS => vec![(Control::FrameRate, ControlValue::Manual(milli(value)))],
-        CONTROL_AWB if value != 0.0 => vec![(Control::WhiteBalance, ControlValue::Auto)],
-        CONTROL_AWB => {
-            return Err("AWB off needs a colour temperature: that is the service's 3A loop (aaa = true)".into());
-        }
+        CONTROL_AE => vec![Write::Named("ae", "off".into())],
+        CONTROL_EV => vec![Write::Named("ev", text(value))],
+        CONTROL_FPS => vec![Write::Standard(Control::FrameRate, ControlValue::Manual(milli(value)))],
+        CONTROL_AWB if value != 0.0 => vec![Write::Standard(Control::WhiteBalance, ControlValue::Auto)],
+        CONTROL_AWB => vec![Write::Named("awb", "off".into())],
         CONTROL_COLOUR_TEMPERATURE => {
-            vec![(Control::WhiteBalance, ControlValue::Manual(value.max(0.0) as u32))]
+            vec![Write::Standard(Control::WhiteBalance, ControlValue::Manual(value.max(0.0) as u32))]
         }
-        CONTROL_RED_GAIN | CONTROL_BLUE_GAIN => {
-            return Err("red and blue gains are 3A-loop controls (aaa = true)".into());
-        }
+        CONTROL_RED_GAIN => vec![Write::Named("red_gain", text(value))],
+        CONTROL_BLUE_GAIN => vec![Write::Named("blue_gain", text(value))],
         other => return Err(format!("unknown control {other}")),
     })
 }
@@ -454,7 +470,7 @@ fn drain_levels(reader: &mut Reader, pairer: &mut Pairer<Frame>) -> Result<(), S
 }
 
 struct Capture {
-    /// The raw socket: the detection frames.
+    /// ISP output 0 (NV12): the detection frames.
     frames: Option<Reader>,
     /// ISP output 1: the pyramid level. `None` when the service publishes none.
     levels: Option<Reader>,
@@ -465,6 +481,8 @@ struct Capture {
     sequence: i64,
     /// A board detection asked for on the next frame (taken by `process`).
     board_request: Option<Board>,
+    /// The made-by of the last frame (diagnostics: PiSP or soft, per camera).
+    made_by: Option<MadeBy>,
 }
 
 pub struct Session {
@@ -511,8 +529,8 @@ pub fn list_cameras() -> Vec<String> {
 
 impl Session {
     /// Open `camera` (an id from [`list_cameras`]; empty takes the first listed) through the
-    /// service: its raw socket for the frames and, when published, its ISP output 1 for the
-    /// pyramid level. `width` and `height` must be the service's mode (the service owns the mode
+    /// service: its ISP output 0 for the detection frames (the camera must have an ISP, `isp` in
+    /// the service config) and, when published, its ISP output 1 for the pyramid level. `width` and `height` must be the service's mode (the service owns the mode
     /// and the rate; `fps` is not sent). A camera with no level detects on the full frame.
     pub fn open(camera: &str, width: u32, height: u32, fps: u32) -> Result<Self, String> {
         let _ = fps;
@@ -534,15 +552,22 @@ impl Session {
             .socket
             .clone()
             .ok_or_else(|| format!("camera '{camera}' is not publishing a frame socket"))?;
-        let mut frames = connect_within(socket.clone())?;
+        let isp0 = socket.with_extension("isp0.sock");
+        if !isp0.exists() {
+            return Err(format!(
+                "camera '{camera}' publishes no ISP output 0 ({}): the service's camera needs `isp` set",
+                isp0.display()
+            ));
+        }
+        let mut frames = connect_within(isp0)?;
         let mut pairer = Pairer::default();
-        // The first frame gives the mode's crop and checks the mode asked for.
+        // The first frame gives the mode's crop and checks the mode asked for (the ISP's size).
         let first = next_raw(&mut frames, &mut pairer, Duration::from_millis(2000))?
             .ok_or("the camera sent no frame")?;
         let format = first.lease().format();
         if width != 0 && height != 0 && (format.resolution.width.get(), format.resolution.height.get()) != (width, height) {
             return Err(format!(
-                "camera '{camera}' is {}x{} on the service, not {width}x{height}",
+                "camera '{camera}' is {}x{} on the service's ISP output, not {width}x{height}",
                 format.resolution.width.get(),
                 format.resolution.height.get()
             ));
@@ -590,6 +615,7 @@ impl Session {
                 draw: true,
                 sequence: 0,
                 board_request: None,
+                made_by: None,
             }),
             preview: Mutex::new(Some(preview)),
             watch: Mutex::new(None),
@@ -605,9 +631,9 @@ impl Session {
         self.crop
     }
 
-    /// The made-by the pyramid levels carry (PiSP or soft), `None` before the first pair.
+    /// The made-by of the last frame (PiSP or soft), `None` before the first frame.
     pub fn made_by(&self) -> Option<MadeBy> {
-        lock(&self.capture).pairer.made_by()
+        lock(&self.capture).made_by
     }
 
     /// Stop the readers, then the streams.
@@ -646,33 +672,38 @@ impl Session {
         lock(&self.capture).board_request = Some(board);
     }
 
-    /// Apply a standard control (`CONTROL_*`) through the service's control socket. Returns the
-    /// value asked for; the frames' metadata carries the value in force.
+    /// Apply a control (`CONTROL_*`) through the service's control socket. Standard controls go
+    /// by their names; the 3A controls go by theirs, and the service's answer (its refusal when
+    /// its 3A loop is off) is the error. Returns the value asked for; the frames' metadata carries
+    /// the value in force.
     pub fn set_control(&self, kind: i32, value: f64) -> Result<f64, String> {
-        let writes = controls_for(kind, value)?;
+        let writes = writes_for(kind, value)?;
         let mut control = lock(&self.control);
-        for (control_name, control_value) in writes {
-            control
-                .set(&self.camera, control_name, control_value, 0)
-                .map_err(|e| format!("control {kind}: {e}"))?;
+        for write in writes {
+            match write {
+                Write::Standard(name, value) => control.set(&self.camera, name, value, 0),
+                Write::Named(name, text) => control.set_named(&self.camera, name, &text, 0),
+            }
+            .map_err(|e| format!("control {kind}: {e}"))?;
         }
         Ok(value)
     }
 
-    /// Wait up to `timeout` for the next raw frame, pair it with its level, and detect on it.
-    /// `Ok(None)` on timeout.
+    /// Wait up to `timeout` for the next ISP output 0 frame, pair it with its level (ISP output 1,
+    /// the same frame id), and detect on it. `Ok(None)` on timeout.
     ///
     /// SEAM D: sliced delivery (dev's `lease.progress()` and `wait_complete`, which overlap the
     /// detection with the sensor's readout) is not on Styx `next` 48186131: the socket hands over
     /// whole frames only. It waits for Lemnos's FRAME-IN-PROGRESS and a later Styx item.
     pub fn process(&self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
         let mut capture = lock(&self.capture);
-        let Capture { frames, levels, pairer, detector, processed_enabled, draw, sequence, board_request } = &mut *capture;
+        let Capture { frames, levels, pairer, detector, processed_enabled, draw, sequence, board_request, made_by } = &mut *capture;
         let frames = frames.as_mut().ok_or("the camera is stopped")?;
         let Some(frame) = next_raw(frames, pairer, timeout)? else {
             return Ok(None);
         };
-        // Levels that arrived already are paired now; the raw frame never waits for one.
+        // ISP output 1 of this frame's job is published before the next ISP output 0, so the
+        // levels that are ready now are the ones this frame can pair with; nothing waits.
         if let Some(levels) = levels.as_mut() {
             drain_levels(levels, pairer)?;
         }
@@ -683,31 +714,32 @@ impl Session {
         let boot = |mono: Option<u64>| mono.map_or(0, |ns| ns as i64 + boot_offset);
 
         let meta = FrameMetadata::from_bytes(frame.user()).ok_or("the frame's metadata is not a version this build reads")?;
-        let raw = frame.lease();
-        let (width, height) = (raw.format().resolution.width.get() as i32, raw.format().resolution.height.get() as i32);
+        *made_by = MadeBy::of(frame.user());
+        let picture = frame.lease();
+        let (width, height) = (picture.format().resolution.width.get() as i32, picture.format().resolution.height.get() as i32);
         // When the scene was imaged: the middle of the frame's exposure (see `exposure_midpoint_ns`).
         let capture_nanos = (exposure_midpoint_ns(meta.sensor_timestamp_ns, meta.exposure_us) as i64) + boot_offset;
         let hops = frame_hops(&meta);
         *sequence += 1;
         let record_sequence = *sequence;
 
-        let level = pairer.take(raw.id());
+        let level = pairer.take(picture.id());
         let detect_start = monotonic_ns();
-        // The level is the pyramid level for the mask prep; with none, the frame is its own level.
-        let level_lease = level.as_ref().map_or(raw, |l| l.lease());
+        // The level is the pyramid level for the mask prep; with none, the picture is its own level.
+        let level_lease = level.as_ref().map_or(picture, |l| l.lease());
         let detections = match detector.as_mut() {
-            Some(detector) => detector.process(raw, level_lease)?,
+            Some(detector) => detector.process(picture, level_lease)?,
             None => Detections::default(),
         };
         let board = match board_request.take() {
-            Some(board) => Some(detect_board(&board, raw)),
+            Some(board) => Some(detect_board(&board, picture)),
             None => None,
         };
         frame.check().map_err(|e| format!("the frame was reused while detected on: {e:?}"))?;
         let detect_end = monotonic_ns();
 
-        // The streams: the processed stream takes a share of the level (or the frame), the raw
-        // preview takes the frame by reference. Neither waits on the other.
+        // The streams: the processed stream takes a share of the level (or the picture), the raw
+        // preview takes the picture by reference. Neither waits on the other.
         if *processed_enabled && self.processed.due(detect_end) {
             let shown = level_lease.share();
             self.processed.put(Job {
@@ -723,7 +755,7 @@ impl Session {
                 watch.take();
             }
         } else if let Some(preview) = lock(&self.preview).as_ref() {
-            preview.offer(raw);
+            preview.offer(picture);
         }
 
         let mut stages = [0i64; STAGES];
@@ -740,6 +772,7 @@ impl Session {
             height,
             multi: detections.multi,
             targets: detections.targets,
+            made_by: made_code(*made_by),
             board,
         };
         record.stages[7] = boot(Some(monotonic_ns()));
@@ -846,17 +879,23 @@ mod tests {
 
     #[test]
     fn controls_use_the_services_units_and_names() {
-        let gain = controls_for(CONTROL_GAIN, 2.0).expect("gain");
-        assert_eq!(gain[0], (Control::Gain, ControlValue::Manual(2000)));
-        let fps = controls_for(CONTROL_FPS, 30.0).expect("fps");
-        assert_eq!(fps[0], (Control::FrameRate, ControlValue::Manual(30_000)));
-        let exposure = controls_for(CONTROL_EXPOSURE_US, 8_000.0).expect("exposure");
-        assert_eq!(exposure[0], (Control::Exposure, ControlValue::Manual(8_000)));
-        let kelvin = controls_for(CONTROL_COLOUR_TEMPERATURE, 4_500.0).expect("kelvin");
-        assert_eq!(kelvin[0], (Control::WhiteBalance, ControlValue::Manual(4_500)));
-        assert!(controls_for(CONTROL_EV, 0.5).unwrap_err().contains("3A loop"));
-        assert!(controls_for(CONTROL_RED_GAIN, 1.5).unwrap_err().contains("3A-loop"));
-        assert!(controls_for(99, 0.0).unwrap_err().contains("unknown control"));
+        assert_eq!(writes_for(CONTROL_GAIN, 2.0).unwrap(), vec![Write::Standard(Control::Gain, ControlValue::Manual(2000))]);
+        assert_eq!(writes_for(CONTROL_FPS, 30.0).unwrap(), vec![Write::Standard(Control::FrameRate, ControlValue::Manual(30_000))]);
+        assert_eq!(writes_for(CONTROL_EXPOSURE_US, 8_000.0).unwrap(), vec![Write::Standard(Control::Exposure, ControlValue::Manual(8_000))]);
+        assert_eq!(writes_for(CONTROL_COLOUR_TEMPERATURE, 4_500.0).unwrap(), vec![Write::Standard(Control::WhiteBalance, ControlValue::Manual(4_500))]);
+        assert!(writes_for(99, 0.0).unwrap_err().contains("unknown control"));
+    }
+
+    #[test]
+    fn the_3a_controls_are_forwarded_by_name_to_the_services_loop() {
+        assert_eq!(writes_for(CONTROL_AE, 0.0).unwrap(), vec![Write::Named("ae", "off".into())]);
+        assert_eq!(writes_for(CONTROL_EV, 0.5).unwrap(), vec![Write::Named("ev", "0.5".into())]);
+        assert_eq!(writes_for(CONTROL_AWB, 0.0).unwrap(), vec![Write::Named("awb", "off".into())]);
+        assert_eq!(writes_for(CONTROL_RED_GAIN, 1.5).unwrap(), vec![Write::Named("red_gain", "1.5".into())]);
+        assert_eq!(writes_for(CONTROL_BLUE_GAIN, 2.0).unwrap(), vec![Write::Named("blue_gain", "2".into())]);
+        // AE on and AWB on are the standard auto controls.
+        assert_eq!(writes_for(CONTROL_AE, 1.0).unwrap().len(), 2);
+        assert_eq!(writes_for(CONTROL_AWB, 1.0).unwrap(), vec![Write::Standard(Control::WhiteBalance, ControlValue::Auto)]);
     }
 
     #[test]

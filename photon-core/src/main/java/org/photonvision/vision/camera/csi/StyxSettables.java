@@ -280,7 +280,17 @@ public class StyxSettables extends VisionSourceSettables {
             try {
                 StyxJNI.setControl(handle, kind, value);
             } catch (RuntimeException e) {
-                logger.warn("Styx control " + kind + " = " + value + " failed: " + e.getMessage());
+                // The 3A controls (AE, EV, AWB, red and blue gain) belong to the Styx service's 3A loop:
+                // the service refuses them, with its reason, when its loop is off. Say so, not just "failed".
+                logger.warn(
+                        "Styx control "
+                                + kind
+                                + " = "
+                                + value
+                                + " not applied (3A controls are managed by the Styx service; the service's"
+                                + " answer: "
+                                + e.getMessage()
+                                + ")");
             }
         }
     }

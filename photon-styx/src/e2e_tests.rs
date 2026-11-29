@@ -176,3 +176,54 @@ fn detects_and_solves_a_tag_through_the_raze_fisheye_calibration() {
     assert!(found.targets[0].best[0].is_nan());
     assert!(found.overlays[0].top.is_none());
 }
+
+/// The same picture as ISP output 0: NV12, its Y plane the grey frame and its chroma neutral.
+fn nv12_of(grey: &FrameLease) -> FrameLease {
+    let mut bytes = grey.read().expect("grey frame readable").bytes().to_vec();
+    bytes.extend(std::iter::repeat_n(128u8, (WIDTH * HEIGHT / 2) as usize));
+    let format = MediaFormat::new(
+        FourCc::NV12,
+        Resolution::new(WIDTH, HEIGHT).expect("size"),
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    frame_from_visible_bytes(format, 0, &bytes).expect("nv12 frame")
+}
+
+fn tag_config(calibration: CalibrationConfig) -> PipelineConfig {
+    PipelineConfig {
+        family: "tag36h11".into(),
+        tag_size_m: SIDE,
+        calibration: Some(calibration),
+        multi_tag: false,
+        field_tags: Vec::new(),
+        full_search_every: 8,
+        processed_stream: true,
+        draw: true,
+        solve_pnp: true,
+        stream_divisor: 1,
+    }
+}
+
+/// Eidos reads the luma plane of an NV12 picture (ISP output 0) as grey: the same tag is found,
+/// with the same corners, as in the grey frame it was made from.
+#[test]
+fn eidos_reads_the_luma_plane_of_an_nv12_picture_as_grey() {
+    let cal_config = raze_calibration();
+    let calibration = calibration_from(&cal_config);
+    let truth = truth();
+    let grey = render(7, &truth, &calibration);
+    let nv12 = nv12_of(&grey);
+
+    let mut on_grey = Detector::new(&tag_config(cal_config.clone())).expect("detector");
+    let grey_found = on_grey.process(&grey, &grey).expect("grey detection");
+    let mut on_nv12 = Detector::new(&tag_config(cal_config)).expect("detector");
+    let nv12_found = on_nv12.process(&nv12, &nv12).expect("nv12 detection");
+
+    assert_eq!(grey_found.targets.len(), 1, "the grey frame has the tag");
+    assert_eq!(nv12_found.targets.len(), grey_found.targets.len(), "same number of tags");
+    for (g, n) in grey_found.targets.iter().zip(&nv12_found.targets) {
+        assert_eq!(g.id, n.id);
+        assert_eq!(g.corners, n.corners, "same corners from the same luma");
+    }
+}

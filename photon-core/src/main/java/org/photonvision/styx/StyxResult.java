@@ -23,7 +23,7 @@ import java.util.List;
 
 /**
  * One frame's detections, decoded from the little-endian layout in photon-styx/src/pack.rs (version
- * 4). Poses are {@code [x, y, z, qw, qx, qy, qz]}; a pose with NaN is absent.
+ * 5). Poses are {@code [x, y, z, qw, qx, qy, qz]}; a pose with NaN is absent.
  */
 public record StyxResult(
         long sequence,
@@ -32,6 +32,7 @@ public record StyxResult(
         long[] stages,
         int width,
         int height,
+        int madeBy,
         boolean multiValid,
         int multiInlierTags,
         double multiRmsPx,
@@ -39,7 +40,23 @@ public record StyxResult(
         double[] multiPose,
         List<Target> targets,
         Board board) {
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
+
+    /** What made the picture: the record's {@code madeBy} code (pack.rs MADE_*). */
+    public static final int MADE_UNKNOWN = 0;
+    public static final int MADE_CAMERA = 1;
+    public static final int MADE_PISP = 2;
+    public static final int MADE_SOFT = 3;
+
+    /** The made-by as a diagnostic name: {@code pisp} or {@code soft} for the ISPs. */
+    public String madeByName() {
+        return switch (madeBy) {
+            case MADE_CAMERA -> "camera";
+            case MADE_PISP -> "pisp";
+            case MADE_SOFT -> "soft";
+            default -> "unknown";
+        };
+    }
 
     /** Native stages in the record (photon-styx pack::STAGES). */
     public static final int NATIVE_STAGES = 8;
@@ -60,7 +77,7 @@ public record StyxResult(
     public static final int STAGE_PUBLISHED = 9;
 
     public static final int STAGES = 10;
-    static final int HEADER_BYTES = 4 + 8 + 8 + 8 + 4 + 4 + 4 + NATIVE_STAGES * 8;
+    static final int HEADER_BYTES = 4 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + NATIVE_STAGES * 8;
     static final int MULTI_BYTES = 4 + 4 + 8 + 8 + 7 * 8;
     static final int TARGET_BYTES = 4 * 4 + 8 * 8 + 7 * 8 + 7 * 8 + 3 * 8 + 2 * 8;
 
@@ -99,6 +116,7 @@ public record StyxResult(
         int width = b.getInt();
         int height = b.getInt();
         int count = b.getInt();
+        int madeBy = b.getInt();
         long[] stages = new long[STAGES];
         for (int i = 0; i < NATIVE_STAGES; i++) stages[i] = b.getLong();
         boolean multiValid = b.getInt() != 0;
@@ -155,6 +173,7 @@ public record StyxResult(
                 stages,
                 width,
                 height,
+                madeBy,
                 multiValid,
                 inliers,
                 rms,

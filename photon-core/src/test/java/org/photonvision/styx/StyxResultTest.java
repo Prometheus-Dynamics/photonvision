@@ -29,15 +29,15 @@ import org.junit.jupiter.api.Test;
 import org.photonvision.targeting.PhotonTrackedTarget;
 
 class StyxResultTest {
-    /** Bytes laid out as photon-styx/src/pack.rs writes them (version 4). */
+    /** Bytes laid out as photon-styx/src/pack.rs writes them (version 5). */
     private static byte[] sample(boolean withAlt) {
         return sample(withAlt, 0, 0);
     }
 
     /** As {@link #sample(boolean)}, with a board section: requested, found, and one corner. */
     private static byte[] sample(boolean withAlt, int requested, int found) {
-        ByteBuffer b = ByteBuffer.allocate(40 + 64 + 80 + 232 + 12 + 20).order(ByteOrder.LITTLE_ENDIAN);
-        b.putInt(4).putLong(7).putLong(123_456).putLong(900).putInt(1280).putInt(800).putInt(1);
+        ByteBuffer b = ByteBuffer.allocate(44 + 64 + 80 + 232 + 12 + 20).order(ByteOrder.LITTLE_ENDIAN);
+        b.putInt(5).putLong(7).putLong(123_456).putLong(900).putInt(1280).putInt(800).putInt(1).putInt(2);
         for (long stage = 1; stage <= 8; stage++) b.putLong(stage * 1000);
         b.putInt(1).putInt(2).putDouble(0.5).putDouble(0.25);
         for (double v : new double[] {1, 2, 3, 1, 0, 0, 0}) b.putDouble(v);
@@ -59,6 +59,7 @@ class StyxResultTest {
         StyxResult r = StyxResult.decode(sample(true));
         assertEquals(7, r.sequence());
         assertEquals(123_456, r.captureNanos());
+        assertEquals("pisp", r.madeByName());
         assertEquals(1000, r.stages()[StyxResult.STAGE_SENSOR]);
         assertEquals(8000, r.stages()[StyxResult.STAGE_PACKED]);
         assertEquals(0, r.stages()[StyxResult.STAGE_JAVA_RECEIVED]);

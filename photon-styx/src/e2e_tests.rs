@@ -76,7 +76,7 @@ fn scene_value(grid: &BitGrid, x: f64, y: f64) -> f64 {
 }
 
 /// The frame a camera with `calibration` sees of tag `id` at `camera_from_tag` (2x2 supersampled),
-/// as a whole frame (Styx `next` has no pyramid level on its capture; see `detect.rs`, SEAM B).
+/// as a whole frame. The tests pass the frame as its own pyramid level (no level from a service).
 fn render(id: u32, camera_from_tag: &Se3Transform, calibration: &CameraCalibration) -> FrameLease {
     let grid = BitGrid::from_marker(dictionary(ArucoDictionaryKind::AprilTag36h11), id, 0).expect("tag grid");
     let r = camera_from_tag.rotation.m;
@@ -144,7 +144,7 @@ fn detects_and_solves_a_tag_through_the_raze_fisheye_calibration() {
         stream_divisor: 1,
     };
     let mut detector = Detector::new(&config).expect("detector");
-    let found = detector.process(&frame).expect("detection");
+    let found = detector.process(&frame, &frame).expect("detection");
     assert_eq!(found.targets.len(), 1, "one tag");
     let target = &found.targets[0];
     assert_eq!(target.id, 7);
@@ -172,7 +172,7 @@ fn detects_and_solves_a_tag_through_the_raze_fisheye_calibration() {
 
     // In 2D mode: no pose and no box.
     let mut flat = Detector::new(&PipelineConfig { solve_pnp: false, ..config.clone() }).expect("detector");
-    let found = flat.process(&frame).expect("detection");
+    let found = flat.process(&frame, &frame).expect("detection");
     assert!(found.targets[0].best[0].is_nan());
     assert!(found.overlays[0].top.is_none());
 }

@@ -1,7 +1,12 @@
-//! One camera: a Styx capture (`styx-select`, the chosen backend's grey frames), the Eidos
-//! detector, the raw JPEG preview (`styx-preview`'s ring) and the processed JPEG. The reference
-//! flow is Styx `next`'s own: frames are offered to the preview with `Preview::offer`, which takes
-//! a share of the frame and releases it once the preview has encoded it.
+//! One camera, read through the Styx service: its raw socket (the detection frames), its ISP
+//! output 1 socket `.isp1.sock` (the pyramid level, NV12 at 640x400, made by the PiSP back end),
+//! and its control socket (set controls, list cameras). The service owns the camera, so PV never
+//! opens a camera itself.
+//!
+//! Each raw frame's metadata arrives as the socket frame's user bytes: all four hop stamps, the
+//! controls in force, and the made-by byte. The level of a raw frame shares its frame id (the
+//! ISP job's sequence is the raw frame's), so [`Pairer`] pairs them by id: a level with no
+//! matching raw frame is dropped, and a raw frame with no level is detected on the full frame.
 //!
 //! The vision thread only detects: both streams are encoded on threads of their own, at most
 //! [`STREAM_FPS`] frames a second, only while someone watches, and from the newest frame only (a
@@ -10,25 +15,17 @@
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use styx_controls::{Control, ControlValue, FrameMetadata, Hop, Update};
-use styx_format::{FourCc, Interval, MediaFormat};
-use styx_frame::{BufferSize, FrameEntry, FrameLease, FramePool, packed_layouts};
+use styx_control_client::ControlClient;
+use styx_controls::{Control, ControlValue, FrameMetadata, Hop, MadeBy};
+use styx_frame::FrameLease;
 use styx_jpeg::{JpegEncoder, PlanarInput};
-use styx_lemnos::Client;
-use styx_native::Camera;
-use styx_native_run::{Initial, Policy, Request, Session as NativeSession, SystemClock};
 use styx_preview::{Preview, PreviewConfig};
-use styx_select::adapters::{LibcameraCapture, NativeCapture, V4l2Capture};
-use styx_select::real;
-use styx_select::{
-    Backend, Capture as CaptureSource, CaptureError, Config, ListError, Listed, LibcameraLister,
-    NativeLister, Plan, Selected, V4l2Lister, select,
-};
-use styx_socket::Reader;
+use styx_socket::{Frame, Next, ReadError, Reader};
 
 use crate::calibrate::{self, Board};
 use crate::config::PipelineConfig;
@@ -43,17 +40,16 @@ const PREVIEW_QUALITY: u8 = 70;
 /// camera: 120 fps of JPEGs swamps it).
 pub const STREAM_FPS: f32 = 30.0;
 const PROCESSED_QUALITY: u8 = 70;
-/// The processed stream is at most this wide (the raw preview's size).
-const PROCESSED_MAX_WIDTH: usize = 640;
 /// A stream nobody asked for in this long stops being produced.
 const WATCH_TIMEOUT_NS: u64 = 2_000_000_000;
-/// The environment variable naming the Lemnos service's socket. Styx `next` has no default path
-/// for it: without this, only libcamera and V4L2 cameras are listed.
-const LEMNOS_SOCKET_ENV: &str = "PHOTON_LEMNOS_SOCKET";
-/// Native cameras take their exposure and gain from these until a control says otherwise (the
-/// values Styx's own C API starts a camera with).
-const DEFAULT_EXPOSURE_US: u32 = 10_000;
-const DEFAULT_GAIN_MILLI: u32 = 1_000;
+/// How long `open` waits for the service to answer a socket (its offer comes on connect).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The environment variable naming the service's control socket; the service's default.
+const CONTROL_SOCKET_ENV: &str = "PHOTON_STYX_CONTROL_SOCKET";
+const DEFAULT_CONTROL_SOCKET: &str = "/run/styx/control.sock";
+/// The socket of ISP output 1 for a camera: the camera's socket with `.isp1.sock` in place of
+/// `.sock` (the service's `isp_socket`).
+const LEVEL_EXTENSION: &str = "isp1.sock";
 
 /// Control kinds for [`Session::set_control`] (mirrored in `StyxJNI.java`).
 pub const CONTROL_EXPOSURE_US: i32 = 1;
@@ -70,19 +66,113 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The pairing of a camera's raw frames with its ISP level, by frame id. Pure: the readers feed
+/// it, and the tests drive it with plain values.
+///
+/// - A level with no raw frame of its id is dropped when a newer raw frame arrives, and a raw
+///   frame never waits for its level (a missing partner is `None`, counted as unmatched).
+/// - An id that goes backwards means the camera restarted (its sequence restarts): both sides
+///   reset. So does a stall or resume edge, reported by the caller through [`Pairer::reset`].
+/// - A level pairs only with a raw frame of the same id, and only when its made-by agrees with
+///   the made-by the pairs so far carry; a change of made-by (the ISP switched between PiSP and
+///   the soft ISP) resets the pairing and that frame goes unpaired.
+pub struct Pairer<L> {
+    pending: Option<Pending<L>>,
+    last_frame: Option<u64>,
+    made_by: Option<MadeBy>,
+    paired: u64,
+    unmatched: u64,
+}
+
+struct Pending<L> {
+    id: u64,
+    made: MadeBy,
+    level: L,
+}
+
+impl<L> Default for Pairer<L> {
+    fn default() -> Self {
+        Self { pending: None, last_frame: None, made_by: None, paired: 0, unmatched: 0 }
+    }
+}
+
+impl<L> Pairer<L> {
+    /// Forgets the pending level and the ids seen (the camera restarted, or the stream stalled
+    /// and resumed). The counters stay.
+    pub fn reset(&mut self) {
+        self.pending = None;
+        self.last_frame = None;
+        self.made_by = None;
+    }
+
+    /// A level from ISP output 1 for frame `id`. A camera's own frame is no level and is ignored.
+    pub fn offer_level(&mut self, id: u64, made: MadeBy, level: L) {
+        if made == MadeBy::Camera {
+            return;
+        }
+        if self.pending.as_ref().is_some_and(|p| p.id > id) {
+            // The id went backwards: the camera restarted, so the old sequence is gone.
+            self.reset();
+        }
+        if self.pending.replace(Pending { id, made, level }).is_some() {
+            self.unmatched += 1;
+        }
+    }
+
+    /// The level for raw frame `id`, if one with the same id is pending and its made-by agrees.
+    /// Never waits: `None` when there is no partner (yet or at all).
+    pub fn take(&mut self, id: u64) -> Option<L> {
+        if self.last_frame.is_some_and(|last| id < last) {
+            self.reset();
+        }
+        self.last_frame = Some(id);
+        let pending = self.pending.take()?;
+        if pending.id > id {
+            // The level is for a later frame: keep it, this frame has no partner.
+            self.pending = Some(pending);
+            return None;
+        }
+        if pending.id < id {
+            // Its raw frame went by before the level came: dropped, never waited for.
+            self.unmatched += 1;
+            return None;
+        }
+        if self.made_by.is_some_and(|made| made != pending.made) {
+            // The made-by changed: this pair does not agree, so it is not paired.
+            self.made_by = Some(pending.made);
+            self.unmatched += 1;
+            return None;
+        }
+        self.made_by = Some(pending.made);
+        self.paired += 1;
+        Some(pending.level)
+    }
+
+    /// The made-by the pairs carry, `None` before the first pair.
+    pub fn made_by(&self) -> Option<MadeBy> {
+        self.made_by
+    }
+
+    /// The pairs made and the levels dropped or never paired, as counters.
+    #[allow(dead_code)]
+    pub fn counts(&self) -> (u64, u64) {
+        (self.paired, self.unmatched)
+    }
+}
+
+/// A frame for the processed stream: a share of the level (or of the raw frame when no level
+/// came) and what to draw on it.
+struct Job {
+    frame: FrameLease<()>,
+    overlays: Vec<Overlay>,
+    draw: bool,
+    full_width: usize,
+}
+
 struct Latest {
     seq: u64,
     taken: u64,
     jpeg: Vec<u8>,
-}
-
-/// A frame for the processed stream: a share of the frame (released as soon as its luma is
-/// copied) and what to draw on it.
-struct Job {
-    frame: FrameLease<FrameMetadata>,
-    overlays: Vec<Overlay>,
-    draw: bool,
-    divisor: u32,
 }
 
 /// The processed stream's encoder thread and its hand-offs.
@@ -151,10 +241,11 @@ impl Processed {
                     slot = self.job_ready.wait(slot).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let Some((width, height, scale)) = copy_stream_luma(&job.frame, job.divisor, &mut luma) else {
+            let Some((width, height)) = copy_luma(&job.frame, &mut luma) else {
                 continue;
             };
-            // The frame's buffer goes back to the camera before the drawing and encoding.
+            let scale = width as f64 / job.full_width.max(1) as f64;
+            // The frame's buffer goes back to the service before the drawing and encoding.
             drop(job.frame);
             let mut canvas = Canvas::grey(std::mem::take(&mut luma), width, height, std::mem::take(&mut u), std::mem::take(&mut v));
             if job.draw {
@@ -187,7 +278,7 @@ impl Processed {
 
 /// A board detection for the record: found or not. A failed detection is logged and reported as
 /// not found, so one bad frame never stops the stream.
-fn detect_board(board: &Board, frame: &FrameLease) -> BoardRecord {
+fn detect_board(board: &Board, frame: &FrameLease<()>) -> BoardRecord {
     match calibrate::detect(board, frame) {
         Ok(Some(found)) => BoardRecord {
             found: true,
@@ -202,98 +293,26 @@ fn detect_board(board: &Board, frame: &FrameLease) -> BoardRecord {
     }
 }
 
-/// The luma of `frame` decimated for the processed stream: every `step`th pixel in each
-/// direction, `step` the smallest that makes the frame at most [`PROCESSED_MAX_WIDTH`] wide at
-/// `divisor` or more. Packed into `out`; returns the size and the scale from full-frame pixels.
-///
-/// SEAM B: Styx `next`'s capture has no hardware pyramid level (the ISP's half-size output), so
-/// the decimation is always done here on the CPU, by sampling the full frame. The processed stream
-/// used to take the ISP's level (a box-filtered half) when one was asked for. The size and scale
-/// are the same as before, but the pixels are sampled, not filtered, so they differ from that level.
-fn copy_stream_luma(frame: &FrameLease<FrameMetadata>, divisor: u32, out: &mut Vec<u8>) -> Option<(usize, usize, f64)> {
-    let full_width = frame.format().resolution.width.get() as usize;
-    let full_height = frame.format().resolution.height.get() as usize;
-    let mut step = divisor.max(1) as usize;
-    while full_width / step > PROCESSED_MAX_WIDTH {
-        step *= 2;
-    }
+/// The luma plane of `frame` packed into `out`, every row and column: no decimation, the level
+/// is already the size the processed stream shows. Returns the size.
+fn copy_luma(frame: &FrameLease<()>, out: &mut Vec<u8>) -> Option<(usize, usize)> {
+    let width = frame.format().resolution.width.get() as usize;
+    let height = frame.format().resolution.height.get() as usize;
     let plane = *frame.layouts().first()?;
     let read = frame.read()?;
     let data = read.bytes();
-    let (w, h) = (full_width / step, full_height / step);
-    if w == 0 || h == 0 {
-        return None;
-    }
     out.clear();
-    out.reserve(w * h);
-    for y in 0..h {
-        let row = plane.offset + y * step * plane.stride;
-        for x in 0..w {
-            out.push(*data.get(row + x * step)?);
-        }
+    out.reserve(width * height);
+    for y in 0..height {
+        let row = plane.offset + y * plane.stride;
+        out.extend_from_slice(data.get(row..row + width)?);
     }
-    let scale = w as f64 / full_width as f64;
-    Some((w, h, scale))
-}
-
-/// Where an opened frame's pixels come from when the detector runs on them.
-///
-/// SEAM C: Eidos `094b9cae` reads frames only as `FrameLease<()>` (its `FrameLeaseCompat` is
-/// implemented for that instantiation alone), while Styx `next`'s capture delivers
-/// `FrameLease<FrameMetadata>`. Styx's leases are not convertible without a copy, so the detector
-/// gets a copy of the visible rows into a `FrameLease<()>` from this pool (Styx's counted
-/// `copy_into`). One copy of the frame per detected frame; the copy goes away when Eidos reads the
-/// lease directly (see the report).
-struct DetectorCopy {
-    pool: FramePool<()>,
-    format: MediaFormat,
-}
-
-impl DetectorCopy {
-    fn new(format: MediaFormat) -> Result<Self, String> {
-        let layouts = packed_layouts(
-            format.code,
-            format.resolution.width.get(),
-            format.resolution.height.get(),
-            None,
-            None,
-        )
-        .map_err(|e| format!("frame layout: {e:?}"))?;
-        let span = layouts.span().ok_or("frame layout overflows")?;
-        let pool = FramePool::host(2, BufferSize::new(span.max(1), 0)).map_err(|e| format!("detector pool: {e:?}"))?;
-        Ok(Self { pool, format })
-    }
-
-    /// A copy of `lease` for the detector. The pool is made again if the format changes.
-    fn copy(copier: &mut Option<DetectorCopy>, lease: &FrameLease<FrameMetadata>) -> Result<FrameLease<()>, String> {
-        let format = *lease.format();
-        if copier.as_ref().is_none_or(|c| c.format != format) {
-            *copier = Some(DetectorCopy::new(format)?);
-        }
-        let copier = copier.as_mut().expect("set above");
-        let layouts = packed_layouts(
-            format.code,
-            format.resolution.width.get(),
-            format.resolution.height.get(),
-            None,
-            None,
-        )
-        .map_err(|e| format!("frame layout: {e:?}"))?;
-        let mut dst = copier
-            .pool
-            .acquire(FrameEntry::new(lease.id(), lease.timestamp_ns(), format, layouts))
-            .map_err(|e| format!("detector buffer: {e:?}"))?;
-        lease
-            .copy_into(&mut dst)
-            .map_err(|e| format!("detector copy: {e:?}"))?;
-        Ok(dst)
-    }
+    Some((width, height))
 }
 
 /// The four stage hops the packed result carries before detection: the sensor, the dequeue, the
 /// ISP's finish and the queue, each CLOCK_MONOTONIC ns, or `None` where the frame did not get
-/// one. A frame from the in-process capture carries the sensor and the dequeue; a frame from the
-/// Styx service's socket carries all four (Styx 48186131, `FrameMetadata::hops`).
+/// one. The service's socket frames carry all four (`FrameMetadata::hops`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct HopStamps {
     pub sensor: Option<u64>,
@@ -332,7 +351,7 @@ pub fn exposure_midpoint_ns(sensor_timestamp_ns: u64, exposure_us: u32) -> u64 {
     sensor_timestamp_ns.saturating_sub(u64::from(exposure_us) * 1000 / 2)
 }
 
-/// Styx `next`'s crop of the sensor's pixel array, as `[x, y, width, height]`, when the frame has one.
+/// The service's crop of the sensor's pixel array, as `[x, y, width, height]`, when the frame has one.
 fn crop_of(meta: &FrameMetadata) -> Option<[i32; 4]> {
     match meta.control(Control::Crop) {
         ControlValue::Crop(Some(rect)) => Some([rect.x as i32, rect.y as i32, rect.width as i32, rect.height as i32]),
@@ -340,174 +359,109 @@ fn crop_of(meta: &FrameMetadata) -> Option<[i32; 4]> {
     }
 }
 
-/// The styx-controls updates a JNI control kind asks for. The Java side's units are kept (times,
-/// frames a second, kelvin, microseconds); Styx's are thousandths and millihertz.
+/// The service's control writes a JNI control kind asks for. The Java side's units are kept
+/// (times, frames a second, kelvin, microseconds); Styx's are thousandths and millihertz.
 ///
-/// The 3A loop's controls (AE, EV, AWB, red and blue gains) need `aaa = true` on the Styx service
-/// (see the guide's control names), which the in-process capture does not run, so those kinds are
-/// refused with the reason.
-pub fn updates_for(kind: i32, value: f64) -> Result<Vec<Update>, String> {
-    let update = |control: Control, value: ControlValue| Update { control, value, frame: 0 };
+/// The 3A loop's controls (AE off, EV, AWB off, red and blue gains) need the service's 3A loop
+/// (`aaa = true`), so those kinds are refused with the reason.
+pub fn controls_for(kind: i32, value: f64) -> Result<Vec<(Control, ControlValue)>, String> {
     let milli = |v: f64| (v * 1000.0).round().max(0.0) as u32;
     Ok(match kind {
-        CONTROL_EXPOSURE_US => vec![update(Control::Exposure, ControlValue::Manual(value.max(0.0) as u32))],
-        CONTROL_GAIN => vec![update(Control::Gain, ControlValue::Manual(milli(value)))],
+        CONTROL_EXPOSURE_US => vec![(Control::Exposure, ControlValue::Manual(value.max(0.0) as u32))],
+        CONTROL_GAIN => vec![(Control::Gain, ControlValue::Manual(milli(value)))],
         CONTROL_AE if value != 0.0 => vec![
-            update(Control::Exposure, ControlValue::Auto),
-            update(Control::Gain, ControlValue::Auto),
+            (Control::Exposure, ControlValue::Auto),
+            (Control::Gain, ControlValue::Auto),
         ],
         CONTROL_AE => {
-            return Err("AE off holds the last values: that needs the 3A loop (aaa = true), which the in-process capture does not run".into());
+            return Err("AE off holds the last values: that needs the service's 3A loop (aaa = true)".into());
         }
-        CONTROL_EV => return Err("EV needs the 3A loop (aaa = true): the in-process capture has no EV control".into()),
-        CONTROL_FPS => vec![update(Control::FrameRate, ControlValue::Manual(milli(value)))],
-        CONTROL_AWB if value != 0.0 => vec![update(Control::WhiteBalance, ControlValue::Auto)],
+        CONTROL_EV => return Err("EV needs the service's 3A loop (aaa = true)".into()),
+        CONTROL_FPS => vec![(Control::FrameRate, ControlValue::Manual(milli(value)))],
+        CONTROL_AWB if value != 0.0 => vec![(Control::WhiteBalance, ControlValue::Auto)],
         CONTROL_AWB => {
-            return Err("AWB off needs a colour temperature: that is the 3A loop (aaa = true)".into());
+            return Err("AWB off needs a colour temperature: that is the service's 3A loop (aaa = true)".into());
         }
         CONTROL_COLOUR_TEMPERATURE => {
-            vec![update(Control::WhiteBalance, ControlValue::Manual(value.max(0.0) as u32))]
+            vec![(Control::WhiteBalance, ControlValue::Manual(value.max(0.0) as u32))]
         }
         CONTROL_RED_GAIN | CONTROL_BLUE_GAIN => {
-            return Err("red and blue gains are 3A-loop controls (aaa = true): the in-process capture does not run that loop".into());
+            return Err("red and blue gains are 3A-loop controls (aaa = true)".into());
         }
         other => return Err(format!("unknown control {other}")),
     })
 }
 
-/// The Lemnos service's socket from the environment, if one is named.
-fn lemnos_socket() -> Option<PathBuf> {
-    std::env::var_os(LEMNOS_SOCKET_ENV).map(PathBuf::from)
+/// The service's control socket: `PHOTON_STYX_CONTROL_SOCKET`, else the service's default.
+fn control_socket() -> PathBuf {
+    std::env::var_os(CONTROL_SOCKET_ENV).map_or_else(|| PathBuf::from(DEFAULT_CONTROL_SOCKET), PathBuf::from)
 }
 
-/// Connects to the Lemnos service named by [`LEMNOS_SOCKET_ENV`], when one is named.
-fn connect_lemnos() -> Result<Option<Client>, String> {
-    match lemnos_socket() {
-        None => Ok(None),
-        Some(path) => styx_lemnos::connect(&path, "photonstyx")
-            .map(Some)
-            .map_err(|e| format!("lemnos {}: {e}", path.display())),
-    }
+/// Connects to a service socket on its own thread (the reader's connect blocks until the
+/// producer's offer), reporting within [`CONNECT_TIMEOUT`].
+fn connect_socket(path: PathBuf) -> mpsc::Receiver<Result<Reader, String>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = UnixStream::connect(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))
+            .and_then(|socket| Reader::connect(socket).map_err(|e| format!("{}: {e:?}", path.display())));
+        let _ = tx.send(result);
+    });
+    rx
 }
 
-/// A Lemnos client that lives as long as the process, for the native sessions that borrow it.
-/// Connected once; a second open reuses it.
-fn lemnos_for_open() -> Result<Option<&'static Client>, String> {
-    static LEMNOS: Mutex<Option<&'static Client>> = Mutex::new(None);
-    let mut slot = lock(&LEMNOS);
-    if slot.is_none() {
-        if let Some(client) = connect_lemnos()? {
-            *slot = Some(Box::leak(Box::new(client)));
+fn connect_within(path: PathBuf) -> Result<Reader, String> {
+    connect_socket(path)
+        .recv_timeout(CONNECT_TIMEOUT)
+        .map_err(|_| "the service did not answer".to_string())?
+}
+
+/// Reads the next frame of `reader`, waiting up to `timeout`. A stall or resume edge resets the
+/// pairing (the camera restarted or stopped). `Ok(None)` on timeout.
+fn next_raw(reader: &mut Reader, pairer: &mut Pairer<Frame>, timeout: Duration) -> Result<Option<Frame>, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match reader.next_event() {
+            Ok(Next::Frame(frame)) => return Ok(Some(frame)),
+            Ok(Next::Idle) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Ok(None);
+                }
+                reader.wait(Some(left)).map_err(|e| format!("the camera's socket: {e}"))?;
+            }
+            Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => pairer.reset(),
+            Err(ReadError::Ended(_)) => return Err("the camera stopped".into()),
+            Err(e) => return Err(format!("the camera failed: {e:?}")),
         }
     }
-    Ok(*slot)
 }
 
-/// No native backend: the chooser's native lister with nothing in it.
-struct NoNative;
-
-impl NativeLister for NoNative {
-    fn list_native(&self) -> Result<Vec<Listed>, ListError> {
-        Ok(Vec::new())
-    }
-}
-
-/// The chooser's plan over the cameras the backends list. Native cameras are listed only when a
-/// Lemnos client is given.
-fn plan_with(lemnos: Option<&Client>) -> Result<Plan, String> {
-    let config = Config::default();
-    let libcamera: &dyn LibcameraLister = &real::Libcamera;
-    let v4l2: &dyn V4l2Lister = &real::Probe;
-    let result = match lemnos {
-        Some(client) => select(&real::Lemnos { client }, libcamera, v4l2, &config),
-        None => select(&NoNative, libcamera, v4l2, &config),
-    };
-    result.map_err(|e| e.to_string())
-}
-
-/// Opens the camera the chooser gave one owner, grey, at `width` x `height` and `fps` (0: the
-/// backend's own rate; the native path needs one).
-fn open_owner(
-    selected: &Selected,
-    lemnos: Option<&'static Client>,
-    width: u32,
-    height: u32,
-    fps: u32,
-) -> Result<Box<dyn CaptureSource + Send>, String> {
-    match selected.owner {
-        Backend::Native => {
-            let client = lemnos.ok_or_else(|| format!("native camera {} needs {LEMNOS_SOCKET_ENV}", selected.id))?;
-            if fps == 0 {
-                return Err("a native camera needs a frame rate (fps > 0)".into());
+/// Takes every level the ISP output 1 reader has ready, without waiting, into `pairer`.
+fn drain_levels(reader: &mut Reader, pairer: &mut Pairer<Frame>) -> Result<(), String> {
+    loop {
+        match reader.next_event() {
+            Ok(Next::Frame(frame)) => {
+                if let Some(made) = MadeBy::of(frame.user()) {
+                    pairer.offer_level(frame.lease().id(), made, frame);
+                }
             }
-            let devices = client.list().map_err(|e| format!("lemnos discovery: {e}"))?;
-            let camera = styx_native::cameras(&devices)
-                .cameras
-                .into_iter()
-                .find(|c| c.name() == selected.key)
-                .ok_or_else(|| format!("native camera {} is not on the daemon", selected.id))?;
-            // The session borrows its client and camera for as long as it runs, and the capture
-            // outlives [`Session::open`]: both are kept for the process (one small camera record
-            // per open of a native camera).
-            let camera: &'static Camera = Box::leak(Box::new(camera));
-            let request = Request {
-                width,
-                height,
-                fps_milli: fps * 1000,
-                format: Some(FourCc::GREY),
-                bit_depth: None,
-                bayer: None,
-            };
-            let initial = Initial {
-                exposure_us: DEFAULT_EXPOSURE_US,
-                gain_milli: DEFAULT_GAIN_MILLI,
-                frame_rate_milli: fps * 1000,
-            };
-            let session = NativeSession::new(client, camera, request, Policy::default(), SystemClock::default())
-                .with_controls(initial);
-            let capture = NativeCapture::start(session).map_err(|e| format!("cannot start '{}': {e}", selected.id))?;
-            Ok(Box::new(capture))
-        }
-        Backend::Libcamera => {
-            let config = styx_libcamera::CaptureConfig {
-                code: FourCc::GREY,
-                width,
-                height,
-                buffers: 4,
-            };
-            let mut capture = LibcameraCapture::open(&selected.key, config)
-                .map_err(|e| format!("cannot start '{}': {e}", selected.id))?;
-            if fps > 0 {
-                capture
-                    .set_controls(&[Update {
-                        control: Control::FrameRate,
-                        value: ControlValue::Manual(fps * 1000),
-                        frame: 0,
-                    }])
-                    .map_err(|e| format!("cannot set the frame rate of '{}': {e}", selected.id))?;
-            }
-            Ok(Box::new(capture))
-        }
-        Backend::V4l2 => {
-            let mut config = styx_v4l2::StreamConfig::new(FourCc::GREY, width, height);
-            if fps > 0 {
-                config.interval = Interval::new(1, fps);
-            }
-            let capture = V4l2Capture::start(&selected.key, config)
-                .map_err(|e| format!("cannot start '{}': {e}", selected.id))?;
-            Ok(Box::new(capture))
+            Ok(Next::Idle) => return Ok(()),
+            Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => pairer.reset(),
+            Err(e) => return Err(format!("the level stream failed: {e:?}")),
         }
     }
 }
 
 struct Capture {
-    frames: Option<Box<dyn CaptureSource + Send>>,
+    /// The raw socket: the detection frames.
+    frames: Option<Reader>,
+    /// ISP output 1: the pyramid level. `None` when the service publishes none.
+    levels: Option<Reader>,
+    pairer: Pairer<Frame>,
     detector: Option<Detector>,
-    /// The detector's copies of the frames (see [`DetectorCopy`]).
-    copier: Option<DetectorCopy>,
     processed_enabled: bool,
     draw: bool,
-    divisor: u32,
     sequence: i64,
     /// A board detection asked for on the next frame (taken by `process`).
     board_request: Option<Board>,
@@ -515,13 +469,16 @@ struct Capture {
 
 pub struct Session {
     capture: Mutex<Capture>,
+    /// The camera's id on the service (what the control socket names it by).
+    camera: String,
+    control: Mutex<ControlClient>,
     /// Where the opened mode's frames sit in the sensor's full field (`x, y, width, height`),
-    /// when the mode is a window of it (e.g. 1280x480 inside 1280x800); read from the first frame.
+    /// when the mode is a window of it; read from the first frame.
     crop: Option<[i32; 4]>,
-    preview: Mutex<Option<Preview<FrameMetadata>>>,
-    /// The raw stream's reader, while someone watches it (the preview encodes only then).
-    raw: Mutex<Option<Reader>>,
-    raw_watched_until: AtomicU64,
+    preview: Mutex<Option<Preview<()>>>,
+    /// The raw preview's reader, while someone watches it (the preview encodes only then).
+    watch: Mutex<Option<Reader>>,
+    watch_until: AtomicU64,
     processed: Arc<Processed>,
     processed_thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -541,14 +498,10 @@ pub fn boottime_ns() -> u64 {
     clock_ns(libc::CLOCK_BOOTTIME)
 }
 
-/// Names of the cameras Styx sees, as `open` takes them.
+/// Ids of the cameras the service lists, as `open` takes them.
 pub fn list_cameras() -> Vec<String> {
-    let client = connect_lemnos().unwrap_or_else(|e| {
-        eprintln!("photonstyx: {e}");
-        None
-    });
-    match plan_with(client.as_ref()) {
-        Ok(plan) => plan.cameras.into_iter().map(|c| c.id).collect(),
+    match ControlClient::new(control_socket()).list() {
+        Ok(listing) => listing.cameras.into_iter().map(|c| c.id).collect(),
         Err(e) => {
             eprintln!("photonstyx: cannot list cameras: {e}");
             Vec::new()
@@ -557,25 +510,60 @@ pub fn list_cameras() -> Vec<String> {
 }
 
 impl Session {
-    /// Open `camera` (a name from [`list_cameras`]; empty takes the first) at exactly `width` x
-    /// `height`, at `fps` (0: the backend's natural rate), as grey frames. Detection runs on the
-    /// full frame (see `detect.rs`, SEAM B).
+    /// Open `camera` (an id from [`list_cameras`]; empty takes the first listed) through the
+    /// service: its raw socket for the frames and, when published, its ISP output 1 for the
+    /// pyramid level. `width` and `height` must be the service's mode (the service owns the mode
+    /// and the rate; `fps` is not sent). A camera with no level detects on the full frame.
     pub fn open(camera: &str, width: u32, height: u32, fps: u32) -> Result<Self, String> {
-        let lemnos = lemnos_for_open()?;
-        let plan = plan_with(lemnos)?;
-        let selected = plan
-            .cameras
-            .iter()
-            .find(|c| camera.is_empty() || c.id == camera)
-            .ok_or_else(|| format!("no camera named '{camera}' (found {} cameras)", plan.cameras.len()))?;
-        let mut frames = open_owner(selected, lemnos, width, height, fps)?;
-        // A windowed mode reports its place in the full field on every frame; take it from the
-        // first one so the caller can place a full-field calibration before detection starts.
-        let crop = match frames.next_frame(Duration::from_millis(2000)) {
-            Ok(Some(lease)) => crop_of(lease.meta()),
-            _ => None,
+        let _ = fps;
+        let mut control = ControlClient::new(control_socket());
+        let camera = if camera.is_empty() {
+            control
+                .list()
+                .map_err(|e| format!("cannot list cameras: {e}"))?
+                .cameras
+                .into_iter()
+                .next()
+                .ok_or("the service lists no camera")?
+                .id
+        } else {
+            camera.to_string()
         };
-        let preview = Preview::new(
+        let line = control.camera(&camera).map_err(|e| format!("camera '{camera}': {e}"))?;
+        let socket = line
+            .socket
+            .clone()
+            .ok_or_else(|| format!("camera '{camera}' is not publishing a frame socket"))?;
+        let mut frames = connect_within(socket.clone())?;
+        let mut pairer = Pairer::default();
+        // The first frame gives the mode's crop and checks the mode asked for.
+        let first = next_raw(&mut frames, &mut pairer, Duration::from_millis(2000))?
+            .ok_or("the camera sent no frame")?;
+        let format = first.lease().format();
+        if width != 0 && height != 0 && (format.resolution.width.get(), format.resolution.height.get()) != (width, height) {
+            return Err(format!(
+                "camera '{camera}' is {}x{} on the service, not {width}x{height}",
+                format.resolution.width.get(),
+                format.resolution.height.get()
+            ));
+        }
+        let crop = FrameMetadata::from_bytes(first.user()).and_then(|meta| crop_of(&meta));
+        drop(first);
+
+        let level_path = socket.with_extension(LEVEL_EXTENSION);
+        let levels = if level_path.exists() {
+            match connect_within(level_path.clone()) {
+                Ok(reader) => Some(reader),
+                Err(e) => {
+                    eprintln!("photonstyx: no pyramid level ({e}): detecting on the full frame");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let preview = Preview::<()>::new(
             PreviewConfig::new(PREVIEW_MAX_SIZE.0, PREVIEW_MAX_SIZE.1)
                 .max_fps(f64::from(STREAM_FPS))
                 .quality(PREVIEW_QUALITY),
@@ -590,37 +578,47 @@ impl Session {
                 .map_err(|e| format!("cannot start the processed stream: {e}"))?
         };
         Ok(Self {
+            camera,
+            control: Mutex::new(control),
             crop,
             capture: Mutex::new(Capture {
                 frames: Some(frames),
+                levels,
+                pairer,
                 detector: None,
-                copier: None,
                 processed_enabled: false,
                 draw: true,
-                divisor: 1,
                 sequence: 0,
                 board_request: None,
             }),
             preview: Mutex::new(Some(preview)),
-            raw: Mutex::new(None),
-            raw_watched_until: AtomicU64::new(0),
+            watch: Mutex::new(None),
+            watch_until: AtomicU64::new(0),
             processed,
             processed_thread: Mutex::new(Some(thread)),
         })
     }
 
-    /// The opened mode's window in the sensor's full field (`x, y, width, height`), or `None` for
-    /// a full-field mode.
+    /// The mode's window in the sensor's full field (`x, y, width, height`), or `None` for a
+    /// full-field mode.
     pub fn crop(&self) -> Option<[i32; 4]> {
         self.crop
     }
 
-    /// Stop the capture, then the streams (their readers end).
+    /// The made-by the pyramid levels carry (PiSP or soft), `None` before the first pair.
+    pub fn made_by(&self) -> Option<MadeBy> {
+        lock(&self.capture).pairer.made_by()
+    }
+
+    /// Stop the readers, then the streams.
     pub fn stop(&self) {
-        if let Some(mut frames) = lock(&self.capture).frames.take() {
-            frames.stop();
+        {
+            let mut capture = lock(&self.capture);
+            capture.frames.take();
+            capture.levels.take();
+            capture.pairer.reset();
         }
-        lock(&self.raw).take();
+        lock(&self.watch).take();
         if let Some(preview) = lock(&self.preview).take() {
             drop(preview);
         }
@@ -639,7 +637,6 @@ impl Session {
         capture.detector = Some(detector);
         capture.processed_enabled = config.processed_stream;
         capture.draw = config.draw;
-        capture.divisor = config.stream_divisor.max(1);
         Ok(())
     }
 
@@ -649,106 +646,84 @@ impl Session {
         lock(&self.capture).board_request = Some(board);
     }
 
-    /// Apply a standard control (`CONTROL_*`). Returns the value asked for: Styx `next`'s
-    /// `set_controls` does not report the value in force, and the frames' metadata carries that.
-    ///
-    /// The capture's lock is held while the vision thread waits for a frame, so a control waits
-    /// for that wait (at most its timeout).
+    /// Apply a standard control (`CONTROL_*`) through the service's control socket. Returns the
+    /// value asked for; the frames' metadata carries the value in force.
     pub fn set_control(&self, kind: i32, value: f64) -> Result<f64, String> {
-        let updates = updates_for(kind, value)?;
-        let mut capture = lock(&self.capture);
-        let frames = capture.frames.as_mut().ok_or("the camera is stopped")?;
-        frames
-            .set_controls(&updates)
-            .map_err(|e| format!("control {kind}: {e}"))?;
+        let writes = controls_for(kind, value)?;
+        let mut control = lock(&self.control);
+        for (control_name, control_value) in writes {
+            control
+                .set(&self.camera, control_name, control_value, 0)
+                .map_err(|e| format!("control {kind}: {e}"))?;
+        }
         Ok(value)
     }
 
-    /// Wait up to `timeout` for the next frame and detect on it. `Ok(None)` on timeout.
+    /// Wait up to `timeout` for the next raw frame, pair it with its level, and detect on it.
+    /// `Ok(None)` on timeout.
     ///
     /// SEAM D: sliced delivery (dev's `lease.progress()` and `wait_complete`, which overlap the
-    /// detection with the sensor's readout) is not on Styx `next` 48186131: the capture hands over
-    /// whole frames only. The lease-progress API waits for Lemnos's FRAME-IN-PROGRESS (on Styx
-    /// 48186131 that name appears only in the simulator, `crates/camera/sim/src/paced.rs`) and a
-    /// later Styx item. Until then the whole frame is detected on, after its last row.
+    /// detection with the sensor's readout) is not on Styx `next` 48186131: the socket hands over
+    /// whole frames only. It waits for Lemnos's FRAME-IN-PROGRESS and a later Styx item.
     pub fn process(&self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
         let mut capture = lock(&self.capture);
-        let next = {
-            let frames = capture.frames.as_mut().ok_or("the camera is stopped")?;
-            frames.next_frame(timeout)
+        let Capture { frames, levels, pairer, detector, processed_enabled, draw, sequence, board_request } = &mut *capture;
+        let frames = frames.as_mut().ok_or("the camera is stopped")?;
+        let Some(frame) = next_raw(frames, pairer, timeout)? else {
+            return Ok(None);
         };
-        let lease = match next {
-            Ok(Some(lease)) => lease,
-            Ok(None) => return Ok(None),
-            Err(CaptureError::Stopped) => return Err("the camera stopped".into()),
-            Err(e) => return Err(format!("the camera failed: {e}")),
-        };
+        // Levels that arrived already are paired now; the raw frame never waits for one.
+        if let Some(levels) = levels.as_mut() {
+            drain_levels(levels, pairer)?;
+        }
         let taken = monotonic_ns();
         // Hops and the exposure midpoint are CLOCK_MONOTONIC; the result is on CLOCK_BOOTTIME
         // (PhotonVision's latency).
         let boot_offset = boottime_ns() as i64 - monotonic_ns() as i64;
         let boot = |mono: Option<u64>| mono.map_or(0, |ns| ns as i64 + boot_offset);
 
-        let meta = lease.meta();
-        let (width, height) = (
-            lease.format().resolution.width.get() as i32,
-            lease.format().resolution.height.get() as i32,
-        );
+        let meta = FrameMetadata::from_bytes(frame.user()).ok_or("the frame's metadata is not a version this build reads")?;
+        let raw = frame.lease();
+        let (width, height) = (raw.format().resolution.width.get() as i32, raw.format().resolution.height.get() as i32);
         // When the scene was imaged: the middle of the frame's exposure (see `exposure_midpoint_ns`).
-        // Robot code aligns vision with odometry on it.
         let capture_nanos = (exposure_midpoint_ns(meta.sensor_timestamp_ns, meta.exposure_us) as i64) + boot_offset;
-        let hops = frame_hops(meta);
-        capture.sequence += 1;
-        let sequence = capture.sequence;
+        let hops = frame_hops(&meta);
+        *sequence += 1;
+        let record_sequence = *sequence;
 
-        let Capture {
-            detector,
-            copier,
-            board_request,
-            processed_enabled,
-            draw,
-            divisor,
-            ..
-        } = &mut *capture;
+        let level = pairer.take(raw.id());
         let detect_start = monotonic_ns();
-        // SEAM C: the detector reads a copy of the frame (see `DetectorCopy`), made only when
-        // something will read it.
-        let input = if detector.is_some() || board_request.is_some() {
-            Some(DetectorCopy::copy(copier, &lease)?)
-        } else {
-            None
+        // The level is the pyramid level for the mask prep; with none, the frame is its own level.
+        let level_lease = level.as_ref().map_or(raw, |l| l.lease());
+        let detections = match detector.as_mut() {
+            Some(detector) => detector.process(raw, level_lease)?,
+            None => Detections::default(),
         };
-        // SEAM B: the whole frame is detected on (no pyramid level, see SEAM D and detect.rs).
-        let detections = match (detector.as_mut(), input.as_ref()) {
-            (Some(detector), Some(input)) => detector.process(input)?,
-            _ => Detections::default(),
+        let board = match board_request.take() {
+            Some(board) => Some(detect_board(&board, raw)),
+            None => None,
         };
-        let board = match (board_request.take(), input.as_ref()) {
-            (Some(board), Some(input)) => Some(detect_board(&board, input)),
-            _ => None,
-        };
-        drop(input);
+        frame.check().map_err(|e| format!("the frame was reused while detected on: {e:?}"))?;
         let detect_end = monotonic_ns();
 
-        // The streams: a share of the frame goes to the processed stream, and the raw preview
-        // takes the frame by reference (it shares it itself). Neither waits on the other.
+        // The streams: the processed stream takes a share of the level (or the frame), the raw
+        // preview takes the frame by reference. Neither waits on the other.
         if *processed_enabled && self.processed.due(detect_end) {
+            let shown = level_lease.share();
             self.processed.put(Job {
-                frame: lease.share(),
+                frame: shown,
                 overlays: detections.overlays.clone(),
                 draw: *draw,
-                divisor: *divisor,
+                full_width: width as usize,
             });
         }
-        let raw_watched = detect_end <= self.raw_watched_until.load(Ordering::Relaxed);
-        if !raw_watched {
-            // Nobody watches the raw stream: drop its reader (when the stream thread is not
-            // waiting on it), so the preview stops encoding for it.
-            if let Ok(mut raw) = self.raw.try_lock() {
-                raw.take();
+        let watched = detect_end <= self.watch_until.load(Ordering::Relaxed);
+        if !watched {
+            if let Ok(mut watch) = self.watch.try_lock() {
+                watch.take();
             }
         } else if let Some(preview) = lock(&self.preview).as_ref() {
-            preview.offer(&lease);
+            preview.offer(raw);
         }
 
         let mut stages = [0i64; STAGES];
@@ -757,7 +732,7 @@ impl Session {
         stages[5] = boot(Some(detect_start));
         stages[6] = boot(Some(detect_end));
         let mut record = FrameRecord {
-            sequence,
+            sequence: record_sequence,
             capture_nanos,
             processing_nanos: (detect_end - detect_start) as i64,
             stages,
@@ -784,13 +759,12 @@ impl Session {
 
     /// The newest raw JPEG (grey, from the preview), waiting up to `timeout` for a new one.
     pub fn raw_jpeg(&self, timeout: Duration) -> Option<Vec<u8>> {
-        self.raw_watched_until
-            .store(monotonic_ns() + WATCH_TIMEOUT_NS, Ordering::Relaxed);
-        let mut raw = lock(&self.raw);
-        if raw.is_none() {
-            *raw = self.attach_reader().ok();
+        self.watch_until.store(monotonic_ns() + WATCH_TIMEOUT_NS, Ordering::Relaxed);
+        let mut watch = lock(&self.watch);
+        if watch.is_none() {
+            *watch = self.attach_reader().ok();
         }
-        let reader = raw.as_mut()?;
+        let reader = watch.as_mut()?;
         reader.wait(Some(timeout)).ok()?;
         let frame = reader.latest().ok()??;
         frame.read(jpeg_bytes).ok().flatten()
@@ -835,25 +809,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_in_process_frame_carries_sensor_and_dequeue_only() {
-        // What the in-process capture stamps (libcamera, native, V4L2): no ISP and no queue.
-        let mut meta = FrameMetadata::default();
-        meta.hops.set(Hop::Sensor, 1_000);
-        meta.hops.set(Hop::Dequeued, 2_000);
-        let hops = frame_hops(&meta);
-        assert_eq!(hops, HopStamps { sensor: Some(1_000), dequeued: Some(2_000), isp_done: None, queued: None });
-        // The two absent stages are 0 on the record, so the Java side skips them.
-        assert_eq!(hop_stages(hops, 42), [1_042, 2_042, 0, 0]);
-    }
-
-    #[test]
-    fn a_service_socket_frame_carries_all_four_hops() {
+    fn a_frame_from_the_socket_carries_all_four_hops() {
         let mut meta = FrameMetadata::default();
         meta.hops.set(Hop::Sensor, 1_000);
         meta.hops.set(Hop::Dequeued, 2_000);
         meta.hops.set(Hop::IspDone, 3_000);
         meta.hops.set(Hop::Queued, 4_000);
         assert_eq!(hop_stages(frame_hops(&meta), 0), [1_000, 2_000, 3_000, 4_000]);
+    }
+
+    #[test]
+    fn an_absent_hop_is_zero_on_the_record() {
+        let mut meta = FrameMetadata::default();
+        meta.hops.set(Hop::Sensor, 1_000);
+        let hops = frame_hops(&meta);
+        assert_eq!(hops, HopStamps { sensor: Some(1_000), dequeued: None, isp_done: None, queued: None });
+        assert_eq!(hop_stages(hops, 42), [1_042, 0, 0, 0]);
     }
 
     #[test]
@@ -874,56 +845,106 @@ mod tests {
     }
 
     #[test]
-    fn controls_use_styx_units_and_names() {
-        let gain = updates_for(CONTROL_GAIN, 2.0).expect("gain");
-        assert_eq!(gain[0].control, Control::Gain);
-        assert_eq!(gain[0].value, ControlValue::Manual(2000));
-        let fps = updates_for(CONTROL_FPS, 30.0).expect("fps");
-        assert_eq!(fps[0].control, Control::FrameRate);
-        assert_eq!(fps[0].value, ControlValue::Manual(30_000));
-        let exposure = updates_for(CONTROL_EXPOSURE_US, 8_000.0).expect("exposure");
-        assert_eq!(exposure[0].value, ControlValue::Manual(8_000));
-        let kelvin = updates_for(CONTROL_COLOUR_TEMPERATURE, 4_500.0).expect("kelvin");
-        assert_eq!(kelvin[0].control, Control::WhiteBalance);
-        assert_eq!(kelvin[0].value, ControlValue::Manual(4_500));
-        // The 3A-loop kinds are refused with the reason, not silently dropped.
-        assert!(updates_for(CONTROL_EV, 0.5).unwrap_err().contains("3A loop"));
-        assert!(updates_for(CONTROL_RED_GAIN, 1.5).unwrap_err().contains("3A-loop"));
-        assert!(updates_for(99, 0.0).unwrap_err().contains("unknown control"));
+    fn controls_use_the_services_units_and_names() {
+        let gain = controls_for(CONTROL_GAIN, 2.0).expect("gain");
+        assert_eq!(gain[0], (Control::Gain, ControlValue::Manual(2000)));
+        let fps = controls_for(CONTROL_FPS, 30.0).expect("fps");
+        assert_eq!(fps[0], (Control::FrameRate, ControlValue::Manual(30_000)));
+        let exposure = controls_for(CONTROL_EXPOSURE_US, 8_000.0).expect("exposure");
+        assert_eq!(exposure[0], (Control::Exposure, ControlValue::Manual(8_000)));
+        let kelvin = controls_for(CONTROL_COLOUR_TEMPERATURE, 4_500.0).expect("kelvin");
+        assert_eq!(kelvin[0], (Control::WhiteBalance, ControlValue::Manual(4_500)));
+        assert!(controls_for(CONTROL_EV, 0.5).unwrap_err().contains("3A loop"));
+        assert!(controls_for(CONTROL_RED_GAIN, 1.5).unwrap_err().contains("3A-loop"));
+        assert!(controls_for(99, 0.0).unwrap_err().contains("unknown control"));
     }
 
     #[test]
-    fn stream_luma_decimates_the_full_frame_on_the_cpu() {
-        // SEAM B: a 4x2 grey frame at divisor 2 samples every second pixel and row.
-        use styx_format::{ColorRange, ColorSpace, Resolution};
-        use styx_frame::{FramePool, packed_layouts};
+    fn a_level_pairs_with_the_raw_frame_of_its_id() {
+        let mut pairer = Pairer::default();
+        pairer.offer_level(7, MadeBy::Pisp, "level7");
+        assert_eq!(pairer.take(7), Some("level7"));
+        assert_eq!(pairer.counts(), (1, 0));
+    }
+
+    #[test]
+    fn a_missing_partner_is_dropped_and_never_waited_for() {
+        let mut pairer = Pairer::default();
+        // Raw 5 has no level: None at once.
+        assert_eq!(pairer.take(5), None);
+        // Level 6 arrives, but raw 6 never comes: the next raw frame (7) drops it.
+        pairer.offer_level(6, MadeBy::Pisp, "level6");
+        assert_eq!(pairer.take(7), None);
+        assert_eq!(pairer.counts(), (0, 1));
+        // And the next level pairs as usual.
+        pairer.offer_level(8, MadeBy::Pisp, "level8");
+        assert_eq!(pairer.take(8), Some("level8"));
+    }
+
+    #[test]
+    fn a_level_for_a_later_frame_waits_for_it_and_is_not_dropped() {
+        let mut pairer = Pairer::default();
+        pairer.offer_level(9, MadeBy::Soft, "level9");
+        assert_eq!(pairer.take(8), None);
+        assert_eq!(pairer.take(9), Some("level9"));
+        assert_eq!(pairer.counts(), (1, 0));
+    }
+
+    #[test]
+    fn a_camera_frame_is_never_a_level() {
+        let mut pairer = Pairer::default();
+        pairer.offer_level(3, MadeBy::Camera, "raw");
+        assert_eq!(pairer.take(3), None);
+    }
+
+    #[test]
+    fn an_id_going_backwards_is_a_restart_and_resets_the_pairing() {
+        let mut pairer = Pairer::default();
+        assert_eq!(pairer.take(100), None);
+        pairer.offer_level(101, MadeBy::Pisp, "old");
+        // The camera restarted: its sequence begins again at 1.
+        pairer.offer_level(1, MadeBy::Pisp, "new");
+        assert_eq!(pairer.take(1), Some("new"));
+        // The old pending level from before the restart is gone, not paired with 101 later.
+        assert_eq!(pairer.take(101), None);
+    }
+
+    #[test]
+    fn a_stall_or_resume_edge_resets_the_pairing() {
+        let mut pairer = Pairer::default();
+        pairer.offer_level(4, MadeBy::Pisp, "before");
+        pairer.reset();
+        assert_eq!(pairer.take(4), None);
+        pairer.offer_level(5, MadeBy::Pisp, "after");
+        assert_eq!(pairer.take(5), Some("after"));
+    }
+
+    #[test]
+    fn a_change_of_made_by_does_not_pair_across_the_switch() {
+        let mut pairer = Pairer::default();
+        pairer.offer_level(1, MadeBy::Pisp, "pisp");
+        assert_eq!(pairer.take(1), Some("pisp"));
+        assert_eq!(pairer.made_by(), Some(MadeBy::Pisp));
+        pairer.offer_level(2, MadeBy::Soft, "soft");
+        // The ISP switched: the pair does not agree, so frame 2 is not paired.
+        assert_eq!(pairer.take(2), None);
+        assert_eq!(pairer.made_by(), Some(MadeBy::Soft));
+        pairer.offer_level(3, MadeBy::Soft, "soft3");
+        assert_eq!(pairer.take(3), Some("soft3"));
+    }
+
+    #[test]
+    fn the_luma_copy_is_the_whole_plane_not_a_decimation() {
+        // A 4x2 grey frame: every pixel is copied, rows in order.
+        use styx_format::{ColorRange, ColorSpace, FourCc, MediaFormat, Resolution};
+        use styx_frame::{BufferSize, FrameEntry, FramePool, packed_layouts};
         let format = MediaFormat::new(FourCc::GREY, Resolution::new(4, 2).unwrap(), ColorSpace::Unknown, ColorRange::Unknown);
         let layouts = packed_layouts(format.code, 4, 2, None, None).unwrap();
-        let pool: FramePool<FrameMetadata> = FramePool::host(1, BufferSize::new(layouts.span().unwrap(), 0)).unwrap();
+        let pool: FramePool<()> = FramePool::host(1, BufferSize::new(layouts.span().unwrap(), 0)).unwrap();
         let mut lease = pool.acquire(FrameEntry::new(1, 0, format, layouts)).unwrap();
-        {
-            let mut planes = lease.write().unwrap();
-            planes.bytes().copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
-        }
+        lease.write().unwrap().bytes().copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
         let mut out = Vec::new();
-        let (w, h, _) = copy_stream_luma(&lease, 2, &mut out).expect("luma");
-        assert_eq!((w, h), (2, 1));
-        assert_eq!(out, vec![1, 3]);
-    }
-
-    #[test]
-    fn seam_c_detector_copy_keeps_the_frame_and_its_identity() {
-        use styx_format::{ColorRange, ColorSpace, Resolution};
-        use styx_frame::{FramePool, packed_layouts};
-        let format = MediaFormat::new(FourCc::GREY, Resolution::new(4, 2).unwrap(), ColorSpace::Unknown, ColorRange::Unknown);
-        let layouts = packed_layouts(format.code, 4, 2, None, None).unwrap();
-        let pool: FramePool<FrameMetadata> = FramePool::host(1, BufferSize::new(layouts.span().unwrap(), 0)).unwrap();
-        let mut lease = pool.acquire(FrameEntry::new(9, 777, format, layouts)).unwrap();
-        lease.write().unwrap().bytes().copy_from_slice(&[10, 20, 30, 40, 50, 60, 70, 80]);
-        let mut copier = None;
-        let copy = DetectorCopy::copy(&mut copier, &lease).expect("copy");
-        assert_eq!(copy.id(), 9);
-        assert_eq!(copy.timestamp_ns(), 777);
-        assert_eq!(copy.read().unwrap().bytes()[..8], [10, 20, 30, 40, 50, 60, 70, 80]);
+        assert_eq!(copy_luma(&lease, &mut out), Some((4, 2)));
+        assert_eq!(out, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 }

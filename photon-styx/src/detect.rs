@@ -139,15 +139,10 @@ impl Detector {
         })
     }
 
-    /// Detect every tag in `frame`, on the whole frame.
-    ///
-    /// SEAM B: Styx `next` has no pyramid level on its capture, so the level the mask prep
-    /// thresholds is the frame itself (the same as the fallback the detector always had when a
-    /// frame carried no level). The half-size level detected on before is not made here. The
-    /// sliced delivery that used to overlap detection with readout (`process_sliced`) is gone for
-    /// the same reason: `next` delivers whole frames.
-    pub fn process(&mut self, frame: &FrameLease) -> Result<Detections, String> {
-        let level = frame;
+    /// Detect every tag in `frame`, with `level` as its pyramid level (the mask prep thresholds
+    /// it). The level is ISP output 1 from the service, paired with `frame` by id (see
+    /// `session.rs`); with no level the frame is passed as its own level.
+    pub fn process(&mut self, frame: &FrameLease, level: &FrameLease) -> Result<Detections, String> {
         self.tracked
             .apply_into(TrackedTagArgs { frame, level }, &mut self.out)
             .map_err(|e| format!("tag detection failed: {e:?}"))?;

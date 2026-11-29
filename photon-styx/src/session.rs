@@ -14,6 +14,7 @@
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::VecDeque;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -65,97 +66,123 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The pairing of a camera's raw frames with its ISP level, by frame id. Pure: the readers feed
-/// it, and the tests drive it with plain values.
+/// What the pairer emits for detection: an ISP output 0 frame with its output 1 level when they
+/// paired, or the frame alone (`None`) when its level did not arrive in time.
+pub type Emit<F, L> = (F, Option<L>);
+
+/// Pairs a camera's ISP output 0 frames with their output 1 levels by frame id, whichever of the
+/// two arrives first. Pure: the readers feed it, and the tests drive it with plain values.
 ///
-/// - A level with no raw frame of its id is dropped when a newer raw frame arrives, and a raw
-///   frame never waits for its level (a missing partner is `None`, counted as unmatched).
-/// - An id that goes backwards means the camera restarted (its sequence restarts): both sides
-///   reset. So does a stall or resume edge, reported by the caller through [`Pairer::reset`].
-/// - A level pairs only with a raw frame of the same id, and only when its made-by agrees with
-///   the made-by the pairs so far carry; a change of made-by (the ISP switched between PiSP and
-///   the soft ISP) resets the pairing and that frame goes unpaired.
-pub struct Pairer<L> {
-    pending: Option<Pending<L>>,
+/// - Each side is held until its partner arrives, or until the next output 0 frame id arrives,
+///   whichever comes first. A frame still unpaired then goes to detection without its level, so
+///   no frame waits longer than the next one. A level held past its frame's time is dropped.
+/// - A level pairs only with the frame of its own id and the same made-by.
+/// - An id going backwards (a restart of the camera's sequence), or a stall or resume edge, emits
+///   the held frame unpaired and drops the held level ([`Pairer::flush`]).
+/// - A camera's own frame (made by the camera, not an ISP) is never a level.
+pub struct Pairer<F, L> {
+    frame: Option<(u64, MadeBy, F)>,
+    level: Option<(u64, MadeBy, L)>,
     last_frame: Option<u64>,
-    made_by: Option<MadeBy>,
     paired: u64,
-    unmatched: u64,
+    unpaired: u64,
+    dropped: u64,
 }
 
-struct Pending<L> {
-    id: u64,
-    made: MadeBy,
-    level: L,
-}
-
-impl<L> Default for Pairer<L> {
+impl<F, L> Default for Pairer<F, L> {
     fn default() -> Self {
-        Self { pending: None, last_frame: None, made_by: None, paired: 0, unmatched: 0 }
+        Self { frame: None, level: None, last_frame: None, paired: 0, unpaired: 0, dropped: 0 }
     }
 }
 
-impl<L> Pairer<L> {
-    /// Forgets the pending level and the ids seen (the camera restarted, or the stream stalled
-    /// and resumed). The counters stay.
-    pub fn reset(&mut self) {
-        self.pending = None;
-        self.last_frame = None;
-        self.made_by = None;
-    }
-
-    /// A level from ISP output 1 for frame `id`. A camera's own frame is no level and is ignored.
-    pub fn offer_level(&mut self, id: u64, made: MadeBy, level: L) {
-        if made == MadeBy::Camera {
-            return;
-        }
-        if self.pending.as_ref().is_some_and(|p| p.id > id) {
-            // The id went backwards: the camera restarted, so the old sequence is gone.
-            self.reset();
-        }
-        if self.pending.replace(Pending { id, made, level }).is_some() {
-            self.unmatched += 1;
-        }
-    }
-
-    /// The level for raw frame `id`, if one with the same id is pending and its made-by agrees.
-    /// Never waits: `None` when there is no partner (yet or at all).
-    pub fn take(&mut self, id: u64) -> Option<L> {
+impl<F, L> Pairer<F, L> {
+    /// An output 0 frame `id`, made by `made`. Returns what is now ready for detection.
+    pub fn push_frame(&mut self, id: u64, made: MadeBy, frame: F) -> Vec<Emit<F, L>> {
+        let mut out = Vec::new();
         if self.last_frame.is_some_and(|last| id < last) {
-            self.reset();
+            // The sequence went backwards: the camera restarted.
+            out.extend(self.flush());
         }
         self.last_frame = Some(id);
-        let pending = self.pending.take()?;
-        if pending.id > id {
-            // The level is for a later frame: keep it, this frame has no partner.
-            self.pending = Some(pending);
-            return None;
+        // The held frame's level did not come before this frame: it goes to detection alone.
+        if let Some((_, _, previous)) = self.frame.take() {
+            self.unpaired += 1;
+            out.push((previous, None));
         }
-        if pending.id < id {
-            // Its raw frame went by before the level came: dropped, never waited for.
-            self.unmatched += 1;
-            return None;
+        if let Some((lid, lmade, level)) = self.level.take() {
+            if lid == id && lmade == made {
+                self.paired += 1;
+                out.push((frame, Some(level)));
+                return out;
+            }
+            if lid <= id {
+                // Its frame went by, or it disagrees on made-by: dropped.
+                self.dropped += 1;
+            } else {
+                // A level for a later frame: held for that frame.
+                self.level = Some((lid, lmade, level));
+            }
         }
-        if self.made_by.is_some_and(|made| made != pending.made) {
-            // The made-by changed: this pair does not agree, so it is not paired.
-            self.made_by = Some(pending.made);
-            self.unmatched += 1;
-            return None;
-        }
-        self.made_by = Some(pending.made);
-        self.paired += 1;
-        Some(pending.level)
+        self.frame = Some((id, made, frame));
+        out
     }
 
-    /// The made-by the pairs carry, `None` before the first pair.
-    pub fn made_by(&self) -> Option<MadeBy> {
-        self.made_by
+    /// An output 1 level `id`, made by `made`. Returns what is now ready for detection.
+    pub fn push_level(&mut self, id: u64, made: MadeBy, level: L) -> Vec<Emit<F, L>> {
+        if made == MadeBy::Camera {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if let Some((fid, fmade, frame)) = self.frame.take() {
+            if fid == id && fmade == made {
+                self.paired += 1;
+                out.push((frame, Some(level)));
+                return out;
+            }
+            if fid > id {
+                // Late: its frame already went to detection (or never existed).
+                self.dropped += 1;
+                self.frame = Some((fid, fmade, frame));
+                return out;
+            }
+            // The held frame's level is not this one (older, or another made-by): the frame goes alone.
+            self.unpaired += 1;
+            out.push((frame, None));
+        }
+        match self.level.take() {
+            Some((lid, lmade, held)) if lid > id => {
+                // A newer level is held: this one is late for it.
+                self.dropped += 1;
+                self.level = Some((lid, lmade, held));
+            }
+            Some((_, _, _)) => {
+                // An older level, replaced by this one.
+                self.dropped += 1;
+                self.level = Some((id, made, level));
+            }
+            None => self.level = Some((id, made, level)),
+        }
+        out
     }
 
-    /// The pairs made and the levels dropped or never paired, as counters.
-    #[allow(dead_code)]
-    pub fn counts(&self) -> (u64, u64) {
-        (self.paired, self.unmatched)
+    /// Emits the held frame unpaired and drops the held level: a stall or resume edge, or a
+    /// restart. The counts stay.
+    pub fn flush(&mut self) -> Vec<Emit<F, L>> {
+        let mut out = Vec::new();
+        if let Some((_, _, frame)) = self.frame.take() {
+            self.unpaired += 1;
+            out.push((frame, None));
+        }
+        if self.level.take().is_some() {
+            self.dropped += 1;
+        }
+        self.last_frame = None;
+        out
+    }
+
+    /// (paired, frames sent without a level, levels dropped).
+    pub fn counts(&self) -> (u64, u64, u64) {
+        (self.paired, self.unpaired, self.dropped)
     }
 }
 
@@ -432,21 +459,27 @@ fn connect_within(path: PathBuf) -> Result<Reader, String> {
         .map_err(|_| "the service did not answer".to_string())?
 }
 
-/// Reads the next frame of `reader`, waiting up to `timeout`. A stall or resume edge resets the
-/// pairing (the camera restarted or stopped). `Ok(None)` on timeout.
-fn next_raw(reader: &mut Reader, pairer: &mut Pairer<Frame>, timeout: Duration) -> Result<Option<Frame>, String> {
-    let deadline = Instant::now() + timeout;
+/// What a reader gave: a frame, a stall or resume edge, or nothing before the deadline.
+enum Got {
+    Frame(Frame),
+    Edge,
+    Timeout,
+}
+
+/// Reads the next frame of `reader` before `deadline`. A stall or resume edge is returned as
+/// such, so the pairing can flush.
+fn next_from(reader: &mut Reader, deadline: Instant) -> Result<Got, String> {
     loop {
         match reader.next_event() {
-            Ok(Next::Frame(frame)) => return Ok(Some(frame)),
+            Ok(Next::Frame(frame)) => return Ok(Got::Frame(frame)),
             Ok(Next::Idle) => {
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    return Ok(None);
+                    return Ok(Got::Timeout);
                 }
                 reader.wait(Some(left)).map_err(|e| format!("the camera's socket: {e}"))?;
             }
-            Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => pairer.reset(),
+            Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => return Ok(Got::Edge),
             Err(ReadError::Ended(_)) => return Err("the camera stopped".into()),
             Err(e) => return Err(format!("the camera failed: {e:?}")),
         }
@@ -454,16 +487,17 @@ fn next_raw(reader: &mut Reader, pairer: &mut Pairer<Frame>, timeout: Duration) 
 }
 
 /// Takes every level the ISP output 1 reader has ready, without waiting, into `pairer`.
-fn drain_levels(reader: &mut Reader, pairer: &mut Pairer<Frame>) -> Result<(), String> {
+fn drain_levels(reader: &mut Reader, pairer: &mut Pairer<Frame, Frame>) -> Result<Vec<Emit<Frame, Frame>>, String> {
+    let mut out = Vec::new();
     loop {
         match reader.next_event() {
             Ok(Next::Frame(frame)) => {
                 if let Some(made) = MadeBy::of(frame.user()) {
-                    pairer.offer_level(frame.lease().id(), made, frame);
+                    out.extend(pairer.push_level(frame.lease().id(), made, frame));
                 }
             }
-            Ok(Next::Idle) => return Ok(()),
-            Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => pairer.reset(),
+            Ok(Next::Idle) => return Ok(out),
+            Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => out.extend(pairer.flush()),
             Err(e) => return Err(format!("the level stream failed: {e:?}")),
         }
     }
@@ -474,7 +508,9 @@ struct Capture {
     frames: Option<Reader>,
     /// ISP output 1: the pyramid level. `None` when the service publishes none.
     levels: Option<Reader>,
-    pairer: Pairer<Frame>,
+    pairer: Pairer<Frame, Frame>,
+    /// Packed records of the frames detected and not yet taken by `process`, in order.
+    ready: VecDeque<Vec<u8>>,
     detector: Option<Detector>,
     processed_enabled: bool,
     draw: bool,
@@ -560,10 +596,11 @@ impl Session {
             ));
         }
         let mut frames = connect_within(isp0)?;
-        let mut pairer = Pairer::default();
         // The first frame gives the mode's crop and checks the mode asked for (the ISP's size).
-        let first = next_raw(&mut frames, &mut pairer, Duration::from_millis(2000))?
-            .ok_or("the camera sent no frame")?;
+        let first = match next_from(&mut frames, Instant::now() + Duration::from_millis(2000))? {
+            Got::Frame(frame) => frame,
+            _ => return Err("the camera sent no frame".into()),
+        };
         let format = first.lease().format();
         if width != 0 && height != 0 && (format.resolution.width.get(), format.resolution.height.get()) != (width, height) {
             return Err(format!(
@@ -609,7 +646,8 @@ impl Session {
             capture: Mutex::new(Capture {
                 frames: Some(frames),
                 levels,
-                pairer,
+                pairer: Pairer::default(),
+                ready: VecDeque::new(),
                 detector: None,
                 processed_enabled: false,
                 draw: true,
@@ -642,7 +680,7 @@ impl Session {
             let mut capture = lock(&self.capture);
             capture.frames.take();
             capture.levels.take();
-            capture.pairer.reset();
+            capture.pairer.flush();
         }
         lock(&self.watch).take();
         if let Some(preview) = lock(&self.preview).take() {
@@ -689,24 +727,60 @@ impl Session {
         Ok(value)
     }
 
-    /// Wait up to `timeout` for the next ISP output 0 frame, pair it with its level (ISP output 1,
-    /// the same frame id), and detect on it. `Ok(None)` on timeout.
+    /// The next packed record: an ISP output 0 frame detected with its level (ISP output 1, the
+    /// same frame id), or without one when its level did not come in time. Waits up to `timeout`
+    /// for a frame. `Ok(None)` on timeout.
+    ///
+    /// Pairing may release more than one frame per read, so the records wait in a queue and go out
+    /// one per call.
     ///
     /// SEAM D: sliced delivery (dev's `lease.progress()` and `wait_complete`, which overlap the
     /// detection with the sensor's readout) is not on Styx `next` 48186131: the socket hands over
     /// whole frames only. It waits for Lemnos's FRAME-IN-PROGRESS and a later Styx item.
     pub fn process(&self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
+        let deadline = Instant::now() + timeout;
         let mut capture = lock(&self.capture);
-        let Capture { frames, levels, pairer, detector, processed_enabled, draw, sequence, board_request, made_by } = &mut *capture;
-        let frames = frames.as_mut().ok_or("the camera is stopped")?;
-        let Some(frame) = next_raw(frames, pairer, timeout)? else {
-            return Ok(None);
-        };
-        // ISP output 1 of this frame's job is published before the next ISP output 0, so the
-        // levels that are ready now are the ones this frame can pair with; nothing waits.
-        if let Some(levels) = levels.as_mut() {
-            drain_levels(levels, pairer)?;
+        loop {
+            if let Some(record) = capture.ready.pop_front() {
+                return Ok(Some(record));
+            }
+            if !self.step(&mut *capture, deadline)? {
+                return Ok(None);
+            }
         }
+    }
+
+    /// Reads one event from ISP output 0 (or a stall edge) and pairs it. Returns `false` on
+    /// timeout. Everything emitted by the pairing is detected into the queue.
+    fn step(&self, capture: &mut Capture, deadline: Instant) -> Result<bool, String> {
+        let got = {
+            let frames = capture.frames.as_mut().ok_or("the camera is stopped")?;
+            next_from(frames, deadline)?
+        };
+        let emitted = match got {
+            Got::Timeout => return Ok(false),
+            Got::Edge => capture.pairer.flush(),
+            Got::Frame(frame) => {
+                // Levels that are ready now go first: they may pair with the frame held from the last call.
+                let mut out = match capture.levels.as_mut() {
+                    Some(levels) => drain_levels(levels, &mut capture.pairer)?,
+                    None => Vec::new(),
+                };
+                let made = MadeBy::of(frame.user()).ok_or("the frame's made-by is not a version this build reads")?;
+                let id = frame.lease().id();
+                out.extend(capture.pairer.push_frame(id, made, frame));
+                out
+            }
+        };
+        for (frame, level) in emitted {
+            let record = self.detect(capture, &frame, level.as_ref())?;
+            capture.ready.push_back(record);
+        }
+        Ok(true)
+    }
+
+    /// Detects on one ISP output 0 frame with its level (or none) and packs its record.
+    fn detect(&self, capture: &mut Capture, frame: &Frame, level: Option<&Frame>) -> Result<Vec<u8>, String> {
         let taken = monotonic_ns();
         // Hops and the exposure midpoint are CLOCK_MONOTONIC; the result is on CLOCK_BOOTTIME
         // (PhotonVision's latency).
@@ -714,38 +788,33 @@ impl Session {
         let boot = |mono: Option<u64>| mono.map_or(0, |ns| ns as i64 + boot_offset);
 
         let meta = FrameMetadata::from_bytes(frame.user()).ok_or("the frame's metadata is not a version this build reads")?;
-        *made_by = MadeBy::of(frame.user());
+        let made = MadeBy::of(frame.user());
         let picture = frame.lease();
         let (width, height) = (picture.format().resolution.width.get() as i32, picture.format().resolution.height.get() as i32);
         // When the scene was imaged: the middle of the frame's exposure (see `exposure_midpoint_ns`).
         let capture_nanos = (exposure_midpoint_ns(meta.sensor_timestamp_ns, meta.exposure_us) as i64) + boot_offset;
         let hops = frame_hops(&meta);
-        *sequence += 1;
-        let record_sequence = *sequence;
+        capture.sequence += 1;
+        capture.made_by = made;
+        let record_sequence = capture.sequence;
 
-        let level = pairer.take(picture.id());
+        let level_lease = level.map_or(picture, |l| l.lease());
         let detect_start = monotonic_ns();
-        // The level is the pyramid level for the mask prep; with none, the picture is its own level.
-        let level_lease = level.as_ref().map_or(picture, |l| l.lease());
-        let detections = match detector.as_mut() {
+        let detections = match capture.detector.as_mut() {
             Some(detector) => detector.process(picture, level_lease)?,
             None => Detections::default(),
         };
-        let board = match board_request.take() {
-            Some(board) => Some(detect_board(&board, picture)),
-            None => None,
-        };
+        let board = capture.board_request.take().map(|board| detect_board(&board, picture));
         frame.check().map_err(|e| format!("the frame was reused while detected on: {e:?}"))?;
         let detect_end = monotonic_ns();
 
         // The streams: the processed stream takes a share of the level (or the picture), the raw
         // preview takes the picture by reference. Neither waits on the other.
-        if *processed_enabled && self.processed.due(detect_end) {
-            let shown = level_lease.share();
+        if capture.processed_enabled && self.processed.due(detect_end) {
             self.processed.put(Job {
-                frame: shown,
+                frame: level_lease.share(),
                 overlays: detections.overlays.clone(),
-                draw: *draw,
+                draw: capture.draw,
                 full_width: width as usize,
             });
         }
@@ -772,11 +841,11 @@ impl Session {
             height,
             multi: detections.multi,
             targets: detections.targets,
-            made_by: made_code(*made_by),
+            made_by: made_code(made),
             board,
         };
         record.stages[7] = boot(Some(monotonic_ns()));
-        Ok(Some(pack::encode(&record)))
+        Ok(pack::encode(&record))
     }
 
     /// Attaches a reader to the raw preview's ring: the preview's worker runs the handshake
@@ -898,78 +967,108 @@ mod tests {
         assert_eq!(writes_for(CONTROL_AWB, 1.0).unwrap(), vec![Write::Standard(Control::WhiteBalance, ControlValue::Auto)]);
     }
 
-    #[test]
-    fn a_level_pairs_with_the_raw_frame_of_its_id() {
-        let mut pairer = Pairer::default();
-        pairer.offer_level(7, MadeBy::Pisp, "level7");
-        assert_eq!(pairer.take(7), Some("level7"));
-        assert_eq!(pairer.counts(), (1, 0));
+    /// Emitted frames as (name, level name), for comparing whole outputs.
+    fn names(out: Vec<Emit<&'static str, &'static str>>) -> Vec<(&'static str, Option<&'static str>)> {
+        out.into_iter().map(|(f, l)| (f, l)).collect()
     }
 
     #[test]
-    fn a_missing_partner_is_dropped_and_never_waited_for() {
-        let mut pairer = Pairer::default();
-        // Raw 5 has no level: None at once.
-        assert_eq!(pairer.take(5), None);
-        // Level 6 arrives, but raw 6 never comes: the next raw frame (7) drops it.
-        pairer.offer_level(6, MadeBy::Pisp, "level6");
-        assert_eq!(pairer.take(7), None);
-        assert_eq!(pairer.counts(), (0, 1));
-        // And the next level pairs as usual.
-        pairer.offer_level(8, MadeBy::Pisp, "level8");
-        assert_eq!(pairer.take(8), Some("level8"));
+    fn isp1_before_isp0_pairs_when_the_frame_arrives() {
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        assert!(pairer.push_level(5, MadeBy::Pisp, "l5").is_empty());
+        assert_eq!(names(pairer.push_frame(5, MadeBy::Pisp, "f5")), vec![("f5", Some("l5"))]);
+        assert_eq!(pairer.counts(), (1, 0, 0));
     }
 
     #[test]
-    fn a_level_for_a_later_frame_waits_for_it_and_is_not_dropped() {
-        let mut pairer = Pairer::default();
-        pairer.offer_level(9, MadeBy::Soft, "level9");
-        assert_eq!(pairer.take(8), None);
-        assert_eq!(pairer.take(9), Some("level9"));
-        assert_eq!(pairer.counts(), (1, 0));
+    fn isp1_after_isp0_pairs_when_the_level_arrives_before_the_next_frame() {
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        assert!(pairer.push_frame(5, MadeBy::Pisp, "f5").is_empty());
+        assert_eq!(names(pairer.push_level(5, MadeBy::Pisp, "l5")), vec![("f5", Some("l5"))]);
+        assert_eq!(pairer.counts(), (1, 0, 0));
+    }
+
+    #[test]
+    fn a_missing_level_sends_the_frame_alone_at_the_next_frame() {
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        assert!(pairer.push_frame(5, MadeBy::Pisp, "f5").is_empty());
+        // No level 5: the next frame releases f5 without its level, and waits itself.
+        assert_eq!(names(pairer.push_frame(6, MadeBy::Pisp, "f6")), vec![("f5", None)]);
+        // Its level then pairs with f6.
+        assert_eq!(names(pairer.push_level(6, MadeBy::Pisp, "l6")), vec![("f6", Some("l6"))]);
+        assert_eq!(pairer.counts(), (1, 1, 0));
+    }
+
+    #[test]
+    fn a_level_that_comes_after_its_frame_went_alone_is_dropped() {
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        pairer.push_frame(5, MadeBy::Pisp, "f5");
+        assert_eq!(names(pairer.push_frame(6, MadeBy::Pisp, "f6")), vec![("f5", None)]);
+        assert!(pairer.push_level(5, MadeBy::Pisp, "l5").is_empty());
+        assert_eq!(pairer.counts(), (0, 1, 1));
+    }
+
+    #[test]
+    fn a_held_level_with_no_frame_is_dropped_when_a_later_frame_comes() {
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        assert!(pairer.push_level(5, MadeBy::Pisp, "l5").is_empty());
+        // Frame 6 comes and no frame 5: level 5 is dropped, frame 6 waits for its level.
+        assert!(pairer.push_frame(6, MadeBy::Pisp, "f6").is_empty());
+        assert_eq!(names(pairer.push_level(6, MadeBy::Pisp, "l6")), vec![("f6", Some("l6"))]);
+        assert_eq!(pairer.counts(), (1, 0, 1));
+    }
+
+    #[test]
+    fn a_level_for_a_later_frame_is_held_for_it() {
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        assert!(pairer.push_level(9, MadeBy::Soft, "l9").is_empty());
+        // An older frame does not take it.
+        assert_eq!(names(pairer.push_frame(8, MadeBy::Soft, "f8")), vec![]);
+        // Frame 9 is the level's frame: they pair, and the older f8 goes alone.
+        assert_eq!(names(pairer.push_frame(9, MadeBy::Soft, "f9")), vec![("f8", None), ("f9", Some("l9"))]);
+        assert_eq!(pairer.counts(), (1, 1, 0));
+        // A late level is held, like any other, until the next frame shows it has no frame.
+        assert!(pairer.push_level(9, MadeBy::Soft, "l9b").is_empty());
+        assert_eq!(pairer.counts(), (1, 1, 0));
+        assert_eq!(names(pairer.push_frame(10, MadeBy::Soft, "f10")), vec![]);
+        assert_eq!(pairer.counts(), (1, 1, 1));
     }
 
     #[test]
     fn a_camera_frame_is_never_a_level() {
-        let mut pairer = Pairer::default();
-        pairer.offer_level(3, MadeBy::Camera, "raw");
-        assert_eq!(pairer.take(3), None);
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        assert!(pairer.push_level(3, MadeBy::Camera, "raw").is_empty());
+        assert_eq!(names(pairer.push_frame(3, MadeBy::Pisp, "f3")), vec![]);
+        assert_eq!(names(pairer.flush()), vec![("f3", None)]);
     }
 
     #[test]
-    fn an_id_going_backwards_is_a_restart_and_resets_the_pairing() {
-        let mut pairer = Pairer::default();
-        assert_eq!(pairer.take(100), None);
-        pairer.offer_level(101, MadeBy::Pisp, "old");
-        // The camera restarted: its sequence begins again at 1.
-        pairer.offer_level(1, MadeBy::Pisp, "new");
-        assert_eq!(pairer.take(1), Some("new"));
-        // The old pending level from before the restart is gone, not paired with 101 later.
-        assert_eq!(pairer.take(101), None);
+    fn a_made_by_mismatch_does_not_pair() {
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        pairer.push_frame(3, MadeBy::Pisp, "f3");
+        assert_eq!(names(pairer.push_level(3, MadeBy::Soft, "s3")), vec![("f3", None)]);
+        assert_eq!(pairer.counts(), (0, 1, 0));
     }
 
     #[test]
-    fn a_stall_or_resume_edge_resets_the_pairing() {
-        let mut pairer = Pairer::default();
-        pairer.offer_level(4, MadeBy::Pisp, "before");
-        pairer.reset();
-        assert_eq!(pairer.take(4), None);
-        pairer.offer_level(5, MadeBy::Pisp, "after");
-        assert_eq!(pairer.take(5), Some("after"));
+    fn an_id_going_backwards_is_a_restart_and_emits_the_held_frame() {
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        pairer.push_frame(100, MadeBy::Pisp, "f100");
+        // The camera restarted: frame 1 is the new sequence's first, and f100 goes alone.
+        assert_eq!(names(pairer.push_frame(1, MadeBy::Pisp, "f1")), vec![("f100", None)]);
+        assert_eq!(names(pairer.push_level(1, MadeBy::Pisp, "l1")), vec![("f1", Some("l1"))]);
     }
 
     #[test]
-    fn a_change_of_made_by_does_not_pair_across_the_switch() {
-        let mut pairer = Pairer::default();
-        pairer.offer_level(1, MadeBy::Pisp, "pisp");
-        assert_eq!(pairer.take(1), Some("pisp"));
-        assert_eq!(pairer.made_by(), Some(MadeBy::Pisp));
-        pairer.offer_level(2, MadeBy::Soft, "soft");
-        // The ISP switched: the pair does not agree, so frame 2 is not paired.
-        assert_eq!(pairer.take(2), None);
-        assert_eq!(pairer.made_by(), Some(MadeBy::Soft));
-        pairer.offer_level(3, MadeBy::Soft, "soft3");
-        assert_eq!(pairer.take(3), Some("soft3"));
+    fn a_stall_or_resume_edge_flushes_the_held_frame_and_drops_the_held_level() {
+        let mut pairer: Pairer<&str, &str> = Pairer::default();
+        pairer.push_frame(4, MadeBy::Pisp, "f4");
+        assert_eq!(names(pairer.flush()), vec![("f4", None)]);
+        pairer.push_level(5, MadeBy::Pisp, "l5");
+        assert!(pairer.flush().is_empty());
+        // Afterwards the stream pairs as usual.
+        assert!(pairer.push_level(6, MadeBy::Pisp, "l6").is_empty());
+        assert_eq!(names(pairer.push_frame(6, MadeBy::Pisp, "f6")), vec![("f6", Some("l6"))]);
     }
 
     #[test]

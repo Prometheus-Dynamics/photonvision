@@ -55,6 +55,14 @@ public abstract class VisionSourceSettables {
         cameraPropertiesCached = true;
     }
 
+    /**
+     * The controls the camera's own service manages, keyed by the UI's control names, each with the
+     * reason to show. Empty for a camera that manages none of its controls itself.
+     */
+    public java.util.Map<String, String> serviceManagedControls() {
+        return java.util.Map.of();
+    }
+
     public abstract void setExposureRaw(double exposureRaw);
 
     public abstract double getMinExposureRaw();

@@ -10,6 +10,10 @@ import { getResolutionString } from "@/lib/PhotonUtils";
 import { PVUsbCamera } from "@/types/SettingTypes";
 import { useDisplay } from "vuetify";
 
+// The reason the camera's service manages a control (shown in place of its tooltip), if it does.
+const serviceManaged = (name: string): string | undefined =>
+  useCameraSettingsStore().currentCameraSettings?.serviceManagedControls?.[name];
+
 // Due to something with libcamera or something else IDK much about, the 90° rotations need to be disabled if the libcamera drivers are being used.
 const cameraRotations = computed(() =>
   ["Normal", "90° CW", "180°", "90° CCW"].map((v, i) => ({
@@ -82,9 +86,10 @@ const interactiveCols = computed(() =>
   <div>
     <pv-switch
       v-model="useCameraSettingsStore().currentPipelineSettings.cameraAutoExposure"
-      label="Auto Exposure"
+      :disabled="serviceManaged('autoExposure') !== undefined"
+      :label="serviceManaged('autoExposure') !== undefined ? 'Auto Exposure (managed by camera service)' : 'Auto Exposure'"
       :switch-cols="interactiveCols"
-      tooltip="Enables or Disables camera automatic adjustment for current lighting conditions"
+      :tooltip="serviceManaged('autoExposure') ?? 'Enables or Disables camera automatic adjustment for current lighting conditions'"
       @update:modelValue="
         (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraAutoExposure: args }, false)
       "
@@ -148,9 +153,10 @@ const interactiveCols = computed(() =>
     />
     <pv-switch
       v-model="useCameraSettingsStore().currentPipelineSettings.cameraAutoWhiteBalance"
-      label="Auto White Balance"
+      :disabled="serviceManaged('autoWhiteBalance') !== undefined"
+      :label="serviceManaged('autoWhiteBalance') !== undefined ? 'Auto White Balance (managed by camera service)' : 'Auto White Balance'"
       :switch-cols="interactiveCols"
-      tooltip="Enables or Disables camera automatic adjustment for current lighting conditions"
+      :tooltip="serviceManaged('autoWhiteBalance') ?? 'Enables or Disables camera automatic adjustment for current lighting conditions'"
       @update:modelValue="
         (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraAutoWhiteBalance: args }, false)
       "

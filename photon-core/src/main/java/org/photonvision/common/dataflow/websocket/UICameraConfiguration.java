@@ -54,6 +54,8 @@ public class UICameraConfiguration {
     public double minWhiteBalanceTemp;
     public double maxWhiteBalanceTemp;
     public PVCameraInfo matchedCameraInfo;
+    /** Controls the camera's service manages, by the UI's names, each with its reason. */
+    public java.util.Map<String, String> serviceManagedControls = java.util.Map.of();
     public boolean mismatch;
 
     public int fpsLimit;

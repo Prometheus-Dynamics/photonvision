@@ -274,12 +274,47 @@ public class StyxSettables extends VisionSourceSettables {
         setControl(StyxJNI.CONTROL_BLUE_GAIN, lastBlueGain);
     }
 
+    /** The UI's names for the controls the Styx service's 3A loop owns (see [serviceManagedControls]). */
+    private static final String[] SERVICE_MANAGED = {"autoExposure", "autoWhiteBalance", "ev", "redGain", "blueGain"};
+
+    private static final String SERVICE_MANAGED_REASON = "Managed by the camera service's 3A loop.";
+
+    /** The service's last refusal of each managed control, by the UI's name. */
+    private final java.util.Map<String, String> serviceRefusals = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @Override
+    public java.util.Map<String, String> serviceManagedControls() {
+        var out = new java.util.LinkedHashMap<String, String>();
+        for (String name : SERVICE_MANAGED) {
+            out.put(name, serviceRefusals.getOrDefault(name, SERVICE_MANAGED_REASON));
+        }
+        return out;
+    }
+
+    /** The UI name of a 3A control kind, or {@code null} for a control the service does not manage. */
+    private static String serviceManagedName(int kind) {
+        return switch (kind) {
+            case StyxJNI.CONTROL_AE -> "autoExposure";
+            case StyxJNI.CONTROL_AWB -> "autoWhiteBalance";
+            case StyxJNI.CONTROL_EV -> "ev";
+            case StyxJNI.CONTROL_RED_GAIN -> "redGain";
+            case StyxJNI.CONTROL_BLUE_GAIN -> "blueGain";
+            default -> null;
+        };
+    }
+
     private void setControl(int kind, double value) {
         synchronized (CAMERA_LOCK) {
             if (handle == 0) return;
+            String managed = serviceManagedName(kind);
             try {
                 StyxJNI.setControl(handle, kind, value);
+                if (managed != null) serviceRefusals.remove(managed);
             } catch (RuntimeException e) {
+                if (managed != null) {
+                    // The service refused it: show its reason in the settings, not only in the log.
+                    serviceRefusals.put(managed, "Managed by the camera service: " + e.getMessage());
+                }
                 // The 3A controls (AE, EV, AWB, red and blue gain) belong to the Styx service's 3A loop:
                 // the service refuses them, with its reason, when its loop is off. Say so, not just "failed".
                 logger.warn(

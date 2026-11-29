@@ -613,6 +613,7 @@ public class VisionModule implements AutoCloseable {
         ret.matchedCameraInfo = config.matchedCameraInfo;
         ret.cameraPath = config.getDevicePath();
         ret.fov = visionSource.getSettables().getFOV();
+        ret.serviceManagedControls = visionSource.getSettables().serviceManagedControls();
         ret.isCSICamera = config.matchedCameraInfo.type() == CameraType.ZeroCopyPicam;
         ret.nickname = visionSource.getSettables().getConfiguration().nickname;
         ret.uniqueName = visionSource.getSettables().getConfiguration().uniqueName;

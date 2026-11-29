@@ -266,6 +266,8 @@ export interface UiCameraConfiguration {
   isEnabled: boolean;
 
   matchedCameraInfo: PVCameraInfo;
+  /** Controls the camera's service manages (by name), each with the reason to show. */
+  serviceManagedControls: Record<string, string>;
   isConnected: boolean;
   hasConnected: boolean;
   mismatch: boolean;

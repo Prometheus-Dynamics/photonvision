@@ -64,6 +64,7 @@ export interface WebsocketCameraSettingsUpdate {
   minWhiteBalanceTemp: number;
   maxWhiteBalanceTemp: number;
   matchedCameraInfo: PVCameraInfo;
+  serviceManagedControls?: Record<string, string>;
   fpsLimit: number;
   isEnabled: boolean;
   isConnected: boolean;

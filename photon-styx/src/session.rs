@@ -406,26 +406,21 @@ pub enum Write {
 /// The writes a JNI control kind asks for. The Java side's units are kept (times, frames a
 /// second, kelvin, microseconds); Styx's are thousandths and millihertz.
 ///
-/// The 3A controls are forwarded by name, so the service's 3A loop owns them:
-/// - AE off (`ae off`), EV (`ev`), AWB off (`awb off`), red and blue gain (`red_gain`, `blue_gain`):
-///   the service applies them when its loop is on (`aaa = true`) and refuses them with its
-///   reason when it is off. AE on and AWB on are standard controls (auto exposure and gain, auto
-///   white balance), which the service runs without its loop.
+/// The 3A controls are forwarded by name to the service, which applies them when its 3A loop is
+/// on (`aaa = true`) and refuses them with its reason when it is off: AE on/off (`ae`), EV (`ev`),
+/// AWB on/off (`awb`), red and blue gain (`red_gain`, `blue_gain`). The caller shows a refusal as
+/// the control managed by the service; an accepted write clears it.
 pub fn writes_for(kind: i32, value: f64) -> Result<Vec<Write>, String> {
     let milli = |v: f64| (v * 1000.0).round().max(0.0) as u32;
     let text = |v: f64| format!("{v}");
+    let on_off = |v: f64| if v != 0.0 { "on".to_string() } else { "off".to_string() };
     Ok(match kind {
         CONTROL_EXPOSURE_US => vec![Write::Standard(Control::Exposure, ControlValue::Manual(value.max(0.0) as u32))],
         CONTROL_GAIN => vec![Write::Standard(Control::Gain, ControlValue::Manual(milli(value)))],
-        CONTROL_AE if value != 0.0 => vec![
-            Write::Standard(Control::Exposure, ControlValue::Auto),
-            Write::Standard(Control::Gain, ControlValue::Auto),
-        ],
-        CONTROL_AE => vec![Write::Named("ae", "off".into())],
+        CONTROL_AE => vec![Write::Named("ae", on_off(value))],
         CONTROL_EV => vec![Write::Named("ev", text(value))],
         CONTROL_FPS => vec![Write::Standard(Control::FrameRate, ControlValue::Manual(milli(value)))],
-        CONTROL_AWB if value != 0.0 => vec![Write::Standard(Control::WhiteBalance, ControlValue::Auto)],
-        CONTROL_AWB => vec![Write::Named("awb", "off".into())],
+        CONTROL_AWB => vec![Write::Named("awb", on_off(value))],
         CONTROL_COLOUR_TEMPERATURE => {
             vec![Write::Standard(Control::WhiteBalance, ControlValue::Manual(value.max(0.0) as u32))]
         }
@@ -958,13 +953,12 @@ mod tests {
     #[test]
     fn the_3a_controls_are_forwarded_by_name_to_the_services_loop() {
         assert_eq!(writes_for(CONTROL_AE, 0.0).unwrap(), vec![Write::Named("ae", "off".into())]);
+        assert_eq!(writes_for(CONTROL_AE, 1.0).unwrap(), vec![Write::Named("ae", "on".into())]);
         assert_eq!(writes_for(CONTROL_EV, 0.5).unwrap(), vec![Write::Named("ev", "0.5".into())]);
         assert_eq!(writes_for(CONTROL_AWB, 0.0).unwrap(), vec![Write::Named("awb", "off".into())]);
+        assert_eq!(writes_for(CONTROL_AWB, 1.0).unwrap(), vec![Write::Named("awb", "on".into())]);
         assert_eq!(writes_for(CONTROL_RED_GAIN, 1.5).unwrap(), vec![Write::Named("red_gain", "1.5".into())]);
         assert_eq!(writes_for(CONTROL_BLUE_GAIN, 2.0).unwrap(), vec![Write::Named("blue_gain", "2".into())]);
-        // AE on and AWB on are the standard auto controls.
-        assert_eq!(writes_for(CONTROL_AE, 1.0).unwrap().len(), 2);
-        assert_eq!(writes_for(CONTROL_AWB, 1.0).unwrap(), vec![Write::Standard(Control::WhiteBalance, ControlValue::Auto)]);
     }
 
     /// Emitted frames as (name, level name), for comparing whole outputs.

@@ -142,6 +142,7 @@ export const useCameraSettingsStore = defineStore("cameraSettings", {
           minWhiteBalanceTemp: d.minWhiteBalanceTemp,
           maxWhiteBalanceTemp: d.maxWhiteBalanceTemp,
           matchedCameraInfo: d.matchedCameraInfo,
+          serviceManagedControls: d.serviceManagedControls ?? {},
           fpsLimit: d.fpsLimit,
           isEnabled: d.isEnabled,
           isConnected: d.isConnected,

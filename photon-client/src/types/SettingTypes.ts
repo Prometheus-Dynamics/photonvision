@@ -427,6 +427,7 @@ export const PlaceholderCameraSettings: UiCameraConfiguration = reactive({
   maxExposureRaw: 100,
   minWhiteBalanceTemp: 2000,
   maxWhiteBalanceTemp: 10000,
+  serviceManagedControls: {},
   matchedCameraInfo: {
     type: PVFileCamera,
     name: "Foobar",

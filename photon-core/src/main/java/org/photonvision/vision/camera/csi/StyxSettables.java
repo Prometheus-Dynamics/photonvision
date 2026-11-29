@@ -274,21 +274,16 @@ public class StyxSettables extends VisionSourceSettables {
         setControl(StyxJNI.CONTROL_BLUE_GAIN, lastBlueGain);
     }
 
-    /** The UI's names for the controls the Styx service's 3A loop owns (see [serviceManagedControls]). */
-    private static final String[] SERVICE_MANAGED = {"autoExposure", "autoWhiteBalance", "ev", "redGain", "blueGain"};
-
-    private static final String SERVICE_MANAGED_REASON = "Managed by the camera service's 3A loop.";
-
-    /** The service's last refusal of each managed control, by the UI's name. */
+    /**
+     * The service's refusal of each control it did not accept, by the UI's name. A control is
+     * shown as managed by the service only while its last write was refused; an accepted write
+     * clears it.
+     */
     private final java.util.Map<String, String> serviceRefusals = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override
     public java.util.Map<String, String> serviceManagedControls() {
-        var out = new java.util.LinkedHashMap<String, String>();
-        for (String name : SERVICE_MANAGED) {
-            out.put(name, serviceRefusals.getOrDefault(name, SERVICE_MANAGED_REASON));
-        }
-        return out;
+        return java.util.Map.copyOf(serviceRefusals);
     }
 
     /** The UI name of a 3A control kind, or {@code null} for a control the service does not manage. */

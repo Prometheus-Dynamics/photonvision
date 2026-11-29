@@ -130,11 +130,12 @@ const interactiveCols = computed(() =>
     <pv-slider
       v-if="useCameraSettingsStore().currentPipelineSettings.cameraRedGain !== -1"
       v-model="useCameraSettingsStore().currentPipelineSettings.cameraRedGain"
-      label="Red AWB Gain"
+      :disabled="serviceManaged('redGain') !== undefined"
+      :label="serviceManaged('redGain') !== undefined ? 'Red AWB Gain (managed by camera service)' : 'Red AWB Gain'"
       :min="0"
       :max="100"
       :slider-cols="interactiveCols"
-      tooltip="Controls red automatic white balance gain, which affects how the camera captures colors in different conditions"
+      :tooltip="serviceManaged('redGain') ?? 'Controls red automatic white balance gain, which affects how the camera captures colors in different conditions'"
       @update:modelValue="
         (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraRedGain: args }, false)
       "
@@ -142,11 +143,12 @@ const interactiveCols = computed(() =>
     <pv-slider
       v-if="useCameraSettingsStore().currentPipelineSettings.cameraBlueGain !== -1"
       v-model="useCameraSettingsStore().currentPipelineSettings.cameraBlueGain"
-      label="Blue AWB Gain"
+      :disabled="serviceManaged('blueGain') !== undefined"
+      :label="serviceManaged('blueGain') !== undefined ? 'Blue AWB Gain (managed by camera service)' : 'Blue AWB Gain'"
       :min="0"
       :max="100"
       :slider-cols="interactiveCols"
-      tooltip="Controls blue automatic white balance gain, which affects how the camera captures colors in different conditions"
+      :tooltip="serviceManaged('blueGain') ?? 'Controls blue automatic white balance gain, which affects how the camera captures colors in different conditions'"
       @update:modelValue="
         (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraBlueGain: args }, false)
       "

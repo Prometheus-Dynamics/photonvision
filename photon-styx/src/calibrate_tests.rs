@@ -11,7 +11,8 @@ use eidos_calibration::{
     project_camera_point, rodrigues_to_matrix, undistort_iter,
 };
 use eidos_detectors::calibration_target::{CharucoBoard as Charuco, ChessboardBoard as Chessboard};
-use eidos_test_fixtures::{FixtureSize, FrameFixture};
+use eidos_core::frame_from_visible_bytes;
+use styx_format::{ColorRange, ColorSpace, FourCc, MediaFormat, Resolution};
 
 const W: usize = 640;
 const H: usize = 480;
@@ -289,24 +290,15 @@ fn render(cam: &CameraCalibration, pose: &Pose, shade: &dyn Fn(f64, f64) -> u8) 
     out
 }
 
-/// A frame of `luma` at the test size.
+/// A frame of `luma` at the test size, as a whole frame (Styx `next` has no pyramid level here).
 fn frame_of(luma: &[u8]) -> FrameLease {
-    let mut frame = FrameFixture::new(FixtureSize {
-        width: W as u32,
-        height: H as u32,
-    })
-    .build()
-    .expect("frame");
-    frame
-        .visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|y, mut row| {
-            let data = row.data();
-            for x in 0..W {
-                data[x] = luma[y * W + x];
-            }
-        });
-    frame
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        Resolution::new(W as u32, H as u32).expect("size"),
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    frame_from_visible_bytes(format, 0, luma).expect("frame")
 }
 
 /// The camera a solve describes (for the mapping check).

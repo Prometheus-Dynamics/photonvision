@@ -16,21 +16,32 @@ name = "photonstyx"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Styx is named by branch, the way Eidos and HeliOS name it: cargo unifies styx-core with the
-# copy Eidos depends on only when the git reference matches. Cargo.lock pins it to 12b63eb
-# (origin/dev 12b63eb). Eidos is pinned by rev.
-styx = { git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false, features = ["native", "preview", "codec-turbojpeg"] }
-eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "26ff2840471ad5f136ca718552233ef812373b03", default-features = false }
-eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "26ff2840471ad5f136ca718552233ef812373b03", default-features = false }
-eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "26ff2840471ad5f136ca718552233ef812373b03", default-features = false, features = ["std"] }
-eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "26ff2840471ad5f136ca718552233ef812373b03" }
+# Styx `next`, named by commit: the leaf crates PV uses, all at 393df5db (the commit Eidos
+# 094b9cae pins, so Cargo builds one copy of each). There is no umbrella crate on `next`.
+styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
+styx-jpeg = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
+styx-lemnos = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
+styx-libcamera = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
+styx-native = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
+styx-native-run = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
+styx-preview = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
+styx-select = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
+styx-v4l2 = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
+# Eidos 094b9cae: the Eidos commit on Styx next 393df5db.
+eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "094b9cae5534e349fbf13add689180ab8d2d112f", default-features = false }
+eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "094b9cae5534e349fbf13add689180ab8d2d112f", default-features = false }
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "094b9cae5534e349fbf13add689180ab8d2d112f", default-features = false, features = ["std"] }
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "094b9cae5534e349fbf13add689180ab8d2d112f" }
 jni = "0.21"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-eidos-test-fixtures = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "26ff2840471ad5f136ca718552233ef812373b03", default-features = false, features = ["std"] }
+eidos-test-fixtures = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "094b9cae5534e349fbf13add689180ab8d2d112f", default-features = false, features = ["std"] }
 
 [features]
 # Eidos's NEON / x86 row kernels; tools/build.sh enables both for the board.

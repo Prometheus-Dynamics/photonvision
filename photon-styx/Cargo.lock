@@ -3,58 +3,16 @@
 version = 4
 
 [[package]]
-name = "anyhow"
-version = "1.0.104"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
-
-[[package]]
-name = "autocfg"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
-
-[[package]]
-name = "bitflags"
-version = "2.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
-
-[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
-dependencies = [
- "bytemuck_derive",
-]
-
-[[package]]
-name = "bytemuck_derive"
-version = "1.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.7",
-]
 
 [[package]]
 name = "bytes"
 version = "1.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
-
-[[package]]
-name = "cc"
-version = "1.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50a649af8a827553c29fb0cb4bd4a6f1a0dd695bd3232b9bc98bd9c8a3ffbb8b"
-dependencies = [
- "find-msvc-tools",
- "shlex",
-]
 
 [[package]]
 name = "cesu8"
@@ -69,24 +27,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "cmake"
-version = "0.1.58"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "cobs"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "combine"
 version = "4.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -97,24 +37,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "crossbeam-queue"
-version = "0.3.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
-dependencies = [
- "crossbeam-utils",
-]
-
-[[package]]
-name = "crossbeam-utils"
-version = "0.8.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
-
-[[package]]
 name = "eidos-aruco"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-calibration",
  "eidos-contour",
@@ -130,7 +55,7 @@ dependencies = [
 [[package]]
 name = "eidos-calibration"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-core",
 ]
@@ -138,7 +63,7 @@ dependencies = [
 [[package]]
 name = "eidos-contour"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -149,18 +74,24 @@ dependencies = [
 [[package]]
 name = "eidos-core"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-macros",
+ "portable-atomic",
+ "portable-atomic-util",
+ "smallvec",
  "spin",
- "styx-core-rs",
+ "styx-format",
+ "styx-frame",
+ "styx-math",
+ "styx-simd",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "eidos-detectors"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -174,18 +105,19 @@ dependencies = [
 [[package]]
 name = "eidos-frame"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-core",
  "smallvec",
- "styx-core-rs",
+ "styx-format",
+ "styx-frame",
  "wide",
 ]
 
 [[package]]
 name = "eidos-geometry"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -196,12 +128,12 @@ dependencies = [
 [[package]]
 name = "eidos-macros"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 
 [[package]]
 name = "eidos-mask"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -212,7 +144,7 @@ dependencies = [
 [[package]]
 name = "eidos-sampling"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -221,12 +153,12 @@ dependencies = [
 [[package]]
 name = "eidos-scratch"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 
 [[package]]
 name = "eidos-temporal"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-aruco",
  "eidos-core",
@@ -236,13 +168,14 @@ dependencies = [
 [[package]]
 name = "eidos-test-fixtures"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=26ff2840471ad5f136ca718552233ef812373b03#26ff2840471ad5f136ca718552233ef812373b03"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=094b9cae5534e349fbf13add689180ab8d2d112f#094b9cae5534e349fbf13add689180ab8d2d112f"
 dependencies = [
  "eidos-core",
  "eidos-frame",
  "eidos-geometry",
  "smallvec",
- "styx-core-rs",
+ "styx-format",
+ "styx-frame",
 ]
 
 [[package]]
@@ -258,58 +191,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c4c685bbef7fe13c3c6dd4da26841ed3980ef33e841cddfa15ce8a8fb3f1884"
 dependencies = [
  "embedded-hal",
-]
-
-[[package]]
-name = "embedded-io"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
-
-[[package]]
-name = "embedded-io"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
-
-[[package]]
-name = "equivalent"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
-
-[[package]]
-name = "find-msvc-tools"
-version = "0.1.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
-
-[[package]]
-name = "futures-core"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
-
-[[package]]
-name = "gcd"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d758ba1b47b00caf47f24925c0074ecb20d6dfcffe7f6d53395c0465674841a"
-
-[[package]]
-name = "hashbrown"
-version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
-
-[[package]]
-name = "indexmap"
-version = "2.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
-dependencies = [
- "equivalent",
- "hashbrown",
 ]
 
 [[package]]
@@ -363,97 +244,125 @@ dependencies = [
 ]
 
 [[package]]
-name = "lemnos-bus"
+name = "lemnos-abi"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#99cbf0231a0096b9332567a4141721d5ec97a139"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+
+[[package]]
+name = "lemnos-client"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
 dependencies = [
- "embedded-hal",
  "lemnos-core",
- "lemnos-hal",
- "thiserror 2.0.21",
+ "lemnos-wire",
+ "shm-ring",
+ "shm-ring-buffers",
+ "shm-ring-doorbell",
+ "shm-ring-holds",
+]
+
+[[package]]
+name = "lemnos-contract-camera-frames"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "lemnos-core",
+]
+
+[[package]]
+name = "lemnos-contract-camera-isp"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "lemnos-contract-camera-receiver",
+ "lemnos-core",
+]
+
+[[package]]
+name = "lemnos-contract-camera-receiver"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "lemnos-core",
+]
+
+[[package]]
+name = "lemnos-contract-camera-sensor"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "lemnos-contract-camera-receiver",
+ "lemnos-core",
 ]
 
 [[package]]
 name = "lemnos-core"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#99cbf0231a0096b9332567a4141721d5ec97a139"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
 dependencies = [
- "lemnos-device",
+ "lemnos-abi",
  "lemnos-hal",
- "ordered-float",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "lemnos-device"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#99cbf0231a0096b9332567a4141721d5ec97a139"
-dependencies = [
- "embedded-hal",
- "embedded-hal-async",
- "lemnos-hal",
-]
-
-[[package]]
-name = "lemnos-discovery"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#99cbf0231a0096b9332567a4141721d5ec97a139"
-dependencies = [
- "lemnos-core",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "lemnos-drivers-vcm"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#99cbf0231a0096b9332567a4141721d5ec97a139"
-dependencies = [
- "embedded-hal",
- "embedded-hal-async",
- "lemnos-device",
- "lemnos-hal",
- "serde",
+ "lemnos-macros",
 ]
 
 [[package]]
 name = "lemnos-hal"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#99cbf0231a0096b9332567a4141721d5ec97a139"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
 dependencies = [
  "embedded-hal",
  "embedded-hal-async",
 ]
 
 [[package]]
-name = "lemnos-linux"
+name = "lemnos-linux-stream"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#99cbf0231a0096b9332567a4141721d5ec97a139"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
 dependencies = [
- "embedded-hal",
- "embedded-hal-async",
- "lemnos-bus",
- "lemnos-core",
- "lemnos-discovery",
- "lemnos-hal",
+ "lemnos-client",
  "lemnos-linux-sys",
- "lemnos-uevent",
 ]
 
 [[package]]
 name = "lemnos-linux-sys"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#99cbf0231a0096b9332567a4141721d5ec97a139"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
 dependencies = [
+ "libc",
+ "shm-ring",
+ "shm-ring-buffers",
+ "shm-ring-holds",
+]
+
+[[package]]
+name = "lemnos-macros"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.7",
+]
+
+[[package]]
+name = "lemnos-v4l2"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "lemnos-linux-sys",
  "libc",
 ]
 
 [[package]]
-name = "lemnos-uevent"
+name = "lemnos-wire"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?branch=dev#99cbf0231a0096b9332567a4141721d5ec97a139"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
 dependencies = [
- "lemnos-linux-sys",
+ "lemnos-core",
+ "shm-ring",
+ "shm-ring-buffers",
+ "shm-ring-doorbell",
+ "shm-ring-holds",
 ]
 
 [[package]]
@@ -469,15 +378,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
-name = "lock_api"
-version = "0.4.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
-dependencies = [
- "scopeguard",
-]
-
-[[package]]
 name = "log"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -488,47 +388,6 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
-
-[[package]]
-name = "num-traits"
-version = "0.2.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
-dependencies = [
- "autocfg",
-]
-
-[[package]]
-name = "ordered-float"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c7c9e0d9b23589f26070720bac724174bfec1083e82f7854cdd0267518343c0"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
-name = "parking_lot"
-version = "0.12.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
-dependencies = [
- "lock_api",
- "parking_lot_core",
-]
-
-[[package]]
-name = "parking_lot_core"
-version = "0.9.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
-dependencies = [
- "cfg-if",
- "libc",
- "redox_syscall",
- "smallvec",
- "windows-link",
-]
 
 [[package]]
 name = "photon-styx"
@@ -543,14 +402,19 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "styx",
+ "styx-controls",
+ "styx-format",
+ "styx-frame",
+ "styx-jpeg",
+ "styx-lemnos",
+ "styx-libcamera",
+ "styx-native",
+ "styx-native-run",
+ "styx-preview",
+ "styx-select",
+ "styx-socket",
+ "styx-v4l2",
 ]
-
-[[package]]
-name = "pkg-config"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "portable-atomic"
@@ -565,18 +429,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
-]
-
-[[package]]
-name = "postcard"
-version = "1.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6764c3b5dd454e283a30e6dfe78e9b31096d9e32036b5d1eaac7a6119ccb9a24"
-dependencies = [
- "cobs",
- "embedded-io 0.4.0",
- "embedded-io 0.6.1",
- "serde",
 ]
 
 [[package]]
@@ -598,15 +450,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "redox_syscall"
-version = "0.5.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
-dependencies = [
- "bitflags",
-]
-
-[[package]]
 name = "safe_arch"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -623,12 +466,6 @@ checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
 ]
-
-[[package]]
-name = "scopeguard"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "serde"
@@ -674,28 +511,62 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_spanned"
-version = "1.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c"
+name = "shm-fdpass"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
 dependencies = [
- "serde_core",
+ "libc",
 ]
 
 [[package]]
-name = "shlex"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+name = "shm-ring"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "libc",
+ "shm-sample-time",
+]
+
+[[package]]
+name = "shm-ring-buffers"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "libc",
+ "shm-ring",
+]
+
+[[package]]
+name = "shm-ring-doorbell"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "libc",
+ "shm-ring",
+]
+
+[[package]]
+name = "shm-ring-holds"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "shm-ring",
+ "shm-ring-buffers",
+]
+
+[[package]]
+name = "shm-sample-time"
+version = "2.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73#1a89c1015b7b7e6e43ee0f91b42191bf7ef9bb73"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "smallvec"
 version = "1.16.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b3dc8af474f516a851ff4bd12db780f948b9250ad37211e4eec0bccea54e01b"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "spin"
@@ -704,227 +575,178 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
 
 [[package]]
-name = "styx"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
+name = "styx-codec-api"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 dependencies = [
- "bytes",
- "futures-core",
- "libc",
- "parking_lot",
- "serde",
- "serde_json",
- "smallvec",
- "styx-capture",
- "styx-codec",
- "styx-core-rs",
- "styx-dng",
- "styx-graph",
- "styx-kernel",
- "styx-native",
- "styx-pipeline",
- "styx-pisp",
- "styx-sensor",
- "styx-softisp",
- "thiserror 2.0.21",
+ "styx-format",
+ "styx-frame",
 ]
 
 [[package]]
-name = "styx-algo"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
-dependencies = [
- "serde",
- "serde_json",
- "styx-math",
- "thiserror 2.0.21",
- "toml",
-]
+name = "styx-controls"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 
 [[package]]
-name = "styx-capture"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
-dependencies = [
- "smallvec",
- "styx-core-rs",
-]
+name = "styx-format"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 
 [[package]]
-name = "styx-codec"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
+name = "styx-frame"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 dependencies = [
- "parking_lot",
- "smallvec",
- "styx-capture",
- "styx-core-rs",
- "thiserror 2.0.21",
- "turbojpeg",
-]
-
-[[package]]
-name = "styx-core-rs"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
-dependencies = [
- "crossbeam-queue",
- "libc",
- "parking_lot",
- "portable-atomic",
- "portable-atomic-util",
- "serde",
- "serde_json",
- "smallvec",
- "spin",
- "styx-math",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "styx-dng"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
-dependencies = [
- "styx-math",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "styx-graph"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
-dependencies = [
- "futures-core",
- "libc",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "styx-hal"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
-dependencies = [
- "embedded-hal",
- "embedded-hal-async",
- "lemnos-hal",
-]
-
-[[package]]
-name = "styx-kernel"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
-dependencies = [
- "lemnos-linux",
  "lemnos-linux-sys",
+ "styx-format",
+]
+
+[[package]]
+name = "styx-jpeg"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
+dependencies = [
+ "styx-codec-api",
+ "styx-format",
+ "styx-frame",
+ "styx-simd",
+]
+
+[[package]]
+name = "styx-lemnos"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
+dependencies = [
+ "lemnos-client",
+ "lemnos-contract-camera-frames",
+ "lemnos-contract-camera-isp",
+ "lemnos-contract-camera-receiver",
+ "lemnos-contract-camera-sensor",
+ "lemnos-linux-stream",
+ "lemnos-linux-sys",
+ "lemnos-v4l2",
+ "lemnos-wire",
  "libc",
+ "styx-format",
+ "styx-frame",
+]
+
+[[package]]
+name = "styx-libcamera"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
+dependencies = [
+ "styx-controls",
+ "styx-format",
+ "styx-frame",
 ]
 
 [[package]]
 name = "styx-math"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "styx-native"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 dependencies = [
- "futures-core",
- "lemnos-drivers-vcm",
- "lemnos-linux",
- "libc",
- "styx-graph",
- "styx-kernel",
- "styx-runtime",
- "styx-sensor",
- "thiserror 2.0.21",
+ "lemnos-client",
+ "lemnos-contract-camera-receiver",
+ "lemnos-contract-camera-sensor",
+ "lemnos-core",
+ "styx-lemnos",
 ]
 
 [[package]]
-name = "styx-pipeline"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
+name = "styx-native-controls"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 dependencies = [
- "bytemuck",
- "serde",
- "serde_json",
- "styx-algo",
- "styx-core-rs",
- "styx-dng",
- "styx-kernel",
+ "lemnos-contract-camera-sensor",
+ "lemnos-core",
+ "styx-controls",
+]
+
+[[package]]
+name = "styx-native-run"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
+dependencies = [
+ "lemnos-client",
+ "lemnos-contract-camera-receiver",
+ "lemnos-contract-camera-sensor",
+ "lemnos-core",
+ "styx-controls",
+ "styx-format",
+ "styx-frame",
+ "styx-lemnos",
  "styx-native",
- "styx-pisp",
- "styx-rkisp",
- "styx-runtime",
- "styx-sensor",
- "styx-softisp",
- "thiserror 2.0.21",
+ "styx-native-controls",
 ]
 
 [[package]]
-name = "styx-pisp"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
+name = "styx-preview"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 dependencies = [
- "bytemuck",
- "styx-kernel",
- "styx-math",
+ "styx-format",
+ "styx-frame",
+ "styx-jpeg",
+ "styx-socket",
 ]
 
 [[package]]
-name = "styx-rkisp"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
+name = "styx-select"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 dependencies = [
- "bytemuck",
- "styx-algo",
- "styx-kernel",
- "styx-math",
+ "styx-controls",
+ "styx-frame",
+ "styx-lemnos",
+ "styx-libcamera",
+ "styx-native",
+ "styx-native-run",
+ "styx-v4l2",
 ]
 
 [[package]]
-name = "styx-runtime"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
-dependencies = [
- "smallvec",
- "styx-core-rs",
- "styx-hal",
- "styx-sensor",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "styx-sensor"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
-dependencies = [
- "embedded-hal",
- "embedded-hal-async",
- "lemnos-drivers-vcm",
- "lemnos-hal",
- "portable-atomic-util",
- "postcard",
- "serde",
- "styx-hal",
- "styx-math",
- "thiserror 2.0.21",
- "toml",
-]
-
-[[package]]
-name = "styx-softisp"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#12b63ebfba9b150608c30b168db9f546dde3aa69"
+name = "styx-simd"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
 dependencies = [
  "libc",
- "serde",
- "styx-core-rs",
- "thiserror 2.0.21",
+ "styx-format",
+ "styx-math",
+]
+
+[[package]]
+name = "styx-socket"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
+dependencies = [
+ "shm-fdpass",
+ "shm-ring",
+ "shm-ring-buffers",
+ "shm-ring-doorbell",
+ "shm-ring-holds",
+ "styx-format",
+ "styx-frame",
+]
+
+[[package]]
+name = "styx-v4l2"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=393df5dbdb3ba38a866d8ad9266b623c400ce031#393df5dbdb3ba38a866d8ad9266b623c400ce031"
+dependencies = [
+ "styx-controls",
+ "styx-format",
+ "styx-frame",
+ "styx-lemnos",
 ]
 
 [[package]]
@@ -987,69 +809,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.7",
-]
-
-[[package]]
-name = "toml"
-version = "1.1.8+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20489e00e4d8741d6be680764cc12e270655e375a20d1011e844a9c3379e678d"
-dependencies = [
- "indexmap",
- "serde_core",
- "serde_spanned",
- "toml_datetime",
- "toml_parser",
- "toml_writer",
- "winnow",
-]
-
-[[package]]
-name = "toml_datetime"
-version = "1.1.2+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b86d767906c6c42421dcba507eb9d203e779497710a47782a224bb871653053"
-dependencies = [
- "serde_core",
-]
-
-[[package]]
-name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
-dependencies = [
- "winnow",
-]
-
-[[package]]
-name = "toml_writer"
-version = "1.1.3+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
-
-[[package]]
-name = "turbojpeg"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81313fcd64aaa30ddfd59eaa122968136b2dd9cd41d9619b126cf71e67a01702"
-dependencies = [
- "gcd",
- "libc",
- "thiserror 1.0.69",
- "turbojpeg-sys",
-]
-
-[[package]]
-name = "turbojpeg-sys"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49b5a974bc59382d35927e3a07eef2ba9a24fe7227cefe52ec44b508e1b90f86"
-dependencies = [
- "anyhow",
- "cmake",
- "libc",
- "pkg-config",
 ]
 
 [[package]]
@@ -1167,12 +926,6 @@ name = "windows_x86_64_msvc"
 version = "0.42.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9aec5da331524158c6d1a4ac0ab1541149c0b9505fde06423b02f5ef0106b9f0"
-
-[[package]]
-name = "winnow"
-version = "1.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 
 [[package]]
 name = "zmij"

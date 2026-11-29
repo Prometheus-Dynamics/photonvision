@@ -6,8 +6,8 @@ use eidos_aruco::{ArucoDictionaryKind, BitGrid, dictionary};
 use eidos_calibration::{
     CameraCalibration, PixelCoordinate, RotationMatrix3, Se3Transform, Translation3, unproject_pixel,
 };
-use eidos_core::{BufferPool, FrameLease};
-use styx::prelude::{ColorSpace, FourCc, MediaFormat, Resolution};
+use eidos_core::{FrameLease, frame_from_visible_bytes};
+use styx_format::{ColorRange, ColorSpace, FourCc, MediaFormat, Resolution};
 
 use crate::config::{CalibrationConfig, PipelineConfig};
 use crate::detect::{Detector, box_top, calibration_from};
@@ -76,8 +76,8 @@ fn scene_value(grid: &BitGrid, x: f64, y: f64) -> f64 {
 }
 
 /// The frame a camera with `calibration` sees of tag `id` at `camera_from_tag` (2x2 supersampled),
-/// with its half-size pyramid level.
-fn render(id: u32, camera_from_tag: &Se3Transform, calibration: &CameraCalibration, pool: &BufferPool) -> FrameLease {
+/// as a whole frame (Styx `next` has no pyramid level on its capture; see `detect.rs`, SEAM B).
+fn render(id: u32, camera_from_tag: &Se3Transform, calibration: &CameraCalibration) -> FrameLease {
     let grid = BitGrid::from_marker(dictionary(ArucoDictionaryKind::AprilTag36h11), id, 0).expect("tag grid");
     let r = camera_from_tag.rotation.m;
     let t = camera_from_tag.translation;
@@ -114,9 +114,9 @@ fn render(id: u32, camera_from_tag: &Se3Transform, calibration: &CameraCalibrati
         FourCc::GREY,
         Resolution::new(WIDTH, HEIGHT).expect("size"),
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    let frame = FrameLease::from_visible_bytes(format, 0, &pixels).expect("frame");
-    frame.with_box_pyramid_in(1, 1, pool).expect("pyramid")
+    frame_from_visible_bytes(format, 0, &pixels).expect("frame")
 }
 
 fn quaternion_angle(a: &[f64; 7], b: &[f64; 7]) -> f64 {
@@ -128,9 +128,8 @@ fn quaternion_angle(a: &[f64; 7], b: &[f64; 7]) -> f64 {
 fn detects_and_solves_a_tag_through_the_raze_fisheye_calibration() {
     let cal_config = raze_calibration();
     let calibration = calibration_from(&cal_config);
-    let pool = BufferPool::lazy(0, 4);
     let truth = truth();
-    let frame = render(7, &truth, &calibration, &pool);
+    let frame = render(7, &truth, &calibration);
 
     let config = PipelineConfig {
         family: "tag36h11".into(),

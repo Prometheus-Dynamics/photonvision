@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use styx_controls::{Control, ControlValue, FrameMetadata, Update};
+use styx_controls::{Control, ControlValue, FrameMetadata, Hop, Update};
 use styx_format::{FourCc, Interval, MediaFormat};
 use styx_frame::{BufferSize, FrameEntry, FrameLease, FramePool, packed_layouts};
 use styx_jpeg::{JpegEncoder, PlanarInput};
@@ -291,8 +291,9 @@ impl DetectorCopy {
 }
 
 /// The four stage hops the packed result carries before detection: the sensor, the dequeue, the
-/// ISP's finish and the queue, each CLOCK_MONOTONIC ns, or `None` where the backend did not stamp
-/// them.
+/// ISP's finish and the queue, each CLOCK_MONOTONIC ns, or `None` where the frame did not get
+/// one. A frame from the in-process capture carries the sensor and the dequeue; a frame from the
+/// Styx service's socket carries all four (Styx 48186131, `FrameMetadata::hops`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct HopStamps {
     pub sensor: Option<u64>,
@@ -301,9 +302,15 @@ pub struct HopStamps {
     pub queued: Option<u64>,
 }
 
-// SEAM A: Styx next has no per-stage hop stamps yet (Styx is adding them to the session). Returns zeros until then.
-pub fn frame_hops(_meta: &FrameMetadata) -> HopStamps {
-    HopStamps::default()
+/// The frame's hop stamps, from its metadata. A stamp of 0 on the wire is absent (Styx's
+/// `FrameHops::get`), and the record's stage is then 0, which the Java side reads as absent.
+pub fn frame_hops(meta: &FrameMetadata) -> HopStamps {
+    HopStamps {
+        sensor: meta.hops.get(Hop::Sensor),
+        dequeued: meta.hops.get(Hop::Dequeued),
+        isp_done: meta.hops.get(Hop::IspDone),
+        queued: meta.hops.get(Hop::Queued),
+    }
 }
 
 /// The hop stamps as the four stage fields of the record (CLOCK_BOOTTIME, `0` where unstamped).
@@ -658,6 +665,12 @@ impl Session {
     }
 
     /// Wait up to `timeout` for the next frame and detect on it. `Ok(None)` on timeout.
+    ///
+    /// SEAM D: sliced delivery (dev's `lease.progress()` and `wait_complete`, which overlap the
+    /// detection with the sensor's readout) is not on Styx `next` 48186131: the capture hands over
+    /// whole frames only. The lease-progress API waits for Lemnos's FRAME-IN-PROGRESS (on Styx
+    /// 48186131 that name appears only in the simulator, `crates/camera/sim/src/paced.rs`) and a
+    /// later Styx item. Until then the whole frame is detected on, after its last row.
     pub fn process(&self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
         let mut capture = lock(&self.capture);
         let next = {
@@ -705,7 +718,7 @@ impl Session {
         } else {
             None
         };
-        // SEAM B: the whole frame is detected on (no pyramid level, no sliced delivery).
+        // SEAM B: the whole frame is detected on (no pyramid level, see SEAM D and detect.rs).
         let detections = match (detector.as_mut(), input.as_ref()) {
             (Some(detector), Some(input)) => detector.process(input)?,
             _ => Detections::default(),
@@ -822,11 +835,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seam_a_hop_stamps_are_zero_until_styx_stamps_them() {
-        let meta = FrameMetadata {
-            sensor_timestamp_ns: 123_456,
-            ..FrameMetadata::default()
-        };
+    fn an_in_process_frame_carries_sensor_and_dequeue_only() {
+        // What the in-process capture stamps (libcamera, native, V4L2): no ISP and no queue.
+        let mut meta = FrameMetadata::default();
+        meta.hops.set(Hop::Sensor, 1_000);
+        meta.hops.set(Hop::Dequeued, 2_000);
+        let hops = frame_hops(&meta);
+        assert_eq!(hops, HopStamps { sensor: Some(1_000), dequeued: Some(2_000), isp_done: None, queued: None });
+        // The two absent stages are 0 on the record, so the Java side skips them.
+        assert_eq!(hop_stages(hops, 42), [1_042, 2_042, 0, 0]);
+    }
+
+    #[test]
+    fn a_service_socket_frame_carries_all_four_hops() {
+        let mut meta = FrameMetadata::default();
+        meta.hops.set(Hop::Sensor, 1_000);
+        meta.hops.set(Hop::Dequeued, 2_000);
+        meta.hops.set(Hop::IspDone, 3_000);
+        meta.hops.set(Hop::Queued, 4_000);
+        assert_eq!(hop_stages(frame_hops(&meta), 0), [1_000, 2_000, 3_000, 4_000]);
+    }
+
+    #[test]
+    fn a_frame_with_no_hops_has_no_stages() {
+        let meta = FrameMetadata { sensor_timestamp_ns: 123_456, ..FrameMetadata::default() };
         assert_eq!(frame_hops(&meta), HopStamps::default());
         assert_eq!(hop_stages(frame_hops(&meta), 42), [0, 0, 0, 0]);
     }

@@ -16,21 +16,21 @@ name = "photonstyx"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Styx `next`, named by commit: the leaf crates PV uses, all at 393df5db (the commit Eidos
-# 094b9cae pins, so Cargo builds one copy of each). There is no umbrella crate on `next`.
-styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
-styx-jpeg = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
-styx-lemnos = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
-styx-libcamera = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
-styx-native = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
-styx-native-run = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
-styx-preview = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
-styx-select = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
-styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
-styx-v4l2 = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031" }
-# Eidos 094b9cae: the Eidos commit on Styx next 393df5db.
+# Styx `next` at 48186131 (per-stage hop stamps, metadata wire v3, isp_second outputs): the leaf
+# crates PV uses, all at one commit. There is no umbrella crate on `next`.
+styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134", default-features = false }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134", default-features = false }
+styx-jpeg = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134" }
+styx-lemnos = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134" }
+styx-libcamera = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134" }
+styx-native = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134" }
+styx-native-run = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134" }
+styx-preview = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134" }
+styx-select = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134" }
+styx-v4l2 = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "48186131a9e856dca6f79add5be665ddb6a48134" }
+# Eidos 094b9cae: the Eidos commit on Styx next 393df5db (it pins its own Styx, see the report).
 eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "094b9cae5534e349fbf13add689180ab8d2d112f", default-features = false }
 eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "094b9cae5534e349fbf13add689180ab8d2d112f", default-features = false }
 eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "094b9cae5534e349fbf13add689180ab8d2d112f", default-features = false, features = ["std"] }

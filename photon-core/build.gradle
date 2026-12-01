@@ -113,11 +113,29 @@ if (project.hasProperty("styxBackend") && jniPlatform == "linuxarm64") {
         }
         outputs.file(rootProject.file("photon-styx/target/aarch64-unknown-linux-gnu/release/libphotonstyx.so"))
     }
-    def copyPhotonStyx = tasks.register("copyPhotonStyx", Copy) {
+    // Sync, not Copy: a library from an earlier build never stands in for a missing one.
+    def copyPhotonStyx = tasks.register("copyPhotonStyx", Sync) {
         dependsOn buildPhotonStyx
         from rootProject.file("photon-styx/target/aarch64-unknown-linux-gnu/release/libphotonstyx.so")
         into "${styxNativeDir}/linux/arm64"
     }
-    processResources.dependsOn copyPhotonStyx
+    // A Styx-backend jar without its backend must not build. A copy that finds no library (a
+    // CARGO_TARGET_DIR outside photon-styx/target, a failed link) skips as NO-SOURCE and the jar
+    // would ship without it, so the copied file is checked on every build.
+    def checkPhotonStyx = tasks.register("checkPhotonStyx") {
+        dependsOn copyPhotonStyx
+        def built = rootProject.file("photon-styx/target/aarch64-unknown-linux-gnu/release/libphotonstyx.so")
+        def copied = new File(styxNativeDir, "linux/arm64/libphotonstyx.so")
+        doLast {
+            if (!built.isFile() || !copied.isFile() || copied.length() != built.length()) {
+                throw new GradleException(
+                        "-PstyxBackend: ${copied} is missing or not ${built}; photon-styx/tools/build.sh must leave "
+                                + "libphotonstyx.so in photon-styx/target/aarch64-unknown-linux-gnu/release "
+                                + "(is CARGO_TARGET_DIR set elsewhere?)")
+            }
+        }
+    }
+    processResources.dependsOn checkPhotonStyx
+    tasks.named("jar") { dependsOn checkPhotonStyx }
     sourceSets.main.resources.srcDir(styxNativeDir)
 }

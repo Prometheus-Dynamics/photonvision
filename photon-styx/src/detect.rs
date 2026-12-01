@@ -144,7 +144,13 @@ impl Detector {
     /// `session.rs`); with no level the frame is passed as its own level.
     pub fn process(&mut self, frame: &FrameLease, level: &FrameLease) -> Result<Detections, String> {
         self.tracked
-            .apply_into(TrackedTagArgs { frame, level }, &mut self.out)
+            .apply_into(
+                TrackedTagArgs {
+                    frame: frame.into(),
+                    level: level.into(),
+                },
+                &mut self.out,
+            )
             .map_err(|e| format!("tag detection failed: {e:?}"))?;
         self.results()
     }

@@ -17,29 +17,27 @@
 
 package org.photonvision.common.hardware;
 
-import java.io.IOException;
-import org.photonvision.common.util.ShellExec;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 @SuppressWarnings("unused")
 public class PlatformUtils {
-    private static final ShellExec shell = new ShellExec(true, false);
     private static final boolean isRoot = checkForRoot();
 
     @SuppressWarnings("StatementWithEmptyBody")
     private static boolean checkForRoot() {
         if (Platform.isLinux()) {
+            // The effective uid from /proc, in Java: no shell (an image may have no bash), and no
+            // wait on a command that never started.
             try {
-                shell.executeBashCommand("id -u");
-            } catch (IOException e) {
+                for (String line : Files.readAllLines(Path.of("/proc/self/status"))) {
+                    if (line.startsWith("Uid:")) {
+                        String[] ids = line.substring(4).trim().split("\\s+");
+                        return ids.length > 1 && ids[1].equals("0");
+                    }
+                }
+            } catch (Exception e) {
                 e.printStackTrace();
-            }
-
-            while (!shell.isOutputCompleted()) {
-                // TODO: add timeout
-            }
-
-            if (shell.getExitCode() == 0) {
-                return shell.getOutput().split("\n")[0].equals("0");
             }
 
         } else {

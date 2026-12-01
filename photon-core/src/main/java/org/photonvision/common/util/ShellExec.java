@@ -76,14 +76,17 @@ public class ShellExec {
     public int executeBashCommand(String command, boolean wait, boolean debug) throws IOException {
         if (debug) logger.debug("Executing \"" + command + "\"");
 
-        boolean success = false;
+        // A command that never ran reads as failed (-1) with no output, never as the last
+        // command's exit code or output.
+        exitCode = -1;
+        errorGobbler = null;
+        outputGobbler = null;
+
         Runtime r = Runtime.getRuntime();
-        // Use bash -c, so we can handle things like multi commands separated by ; and
-        // things like quotes, $, |, and \. My tests show that command comes as
-        // one argument to bash, so we do not need to quote it to make it one thing.
-        // Also, exec may object if it does not have an executable file as the first thing,
-        // so having bash here makes it happy provided bash is installed and in path.
-        String[] commands = {"bash", "-c", command};
+        // POSIX sh -c, so multi commands (; && ||), quotes, $, | and \ work. Commands must be
+        // POSIX: an image may have only busybox, with no bash. The command is one argument to
+        // sh, so it needs no quoting to stay one thing.
+        String[] commands = {"/bin/sh", "-c", command};
 
         Process process = r.exec(commands);
 

@@ -17,8 +17,8 @@
 
 package org.photonvision.common.hardware;
 
-import java.io.IOException;
-import org.photonvision.common.util.ShellExec;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 public enum PiVersion {
     PI_B("Pi Model B"),
@@ -32,7 +32,7 @@ public enum PiVersion {
     UNKNOWN("UNKNOWN");
 
     private final String identifier;
-    private static final ShellExec shell = new ShellExec(true, false);
+    private static final Path MODEL = Path.of("/proc/device-tree/model");
     private static final PiVersion currentPiVersion = calcPiVersion();
 
     PiVersion(String s) {
@@ -52,21 +52,21 @@ public enum PiVersion {
         return UNKNOWN;
     }
 
-    // Query /proc/device-tree/model. This should return the model of the pi
+    // Read /proc/device-tree/model, which names the model of the pi, e.g. "Raspberry Pi 4 Model B
+    // Rev 1.4" or "Raspberry Pi Compute Module 5 Rev 1.0", with a trailing NUL. Read in Java, not
+    // through a shell: an image may have no bash. A missing or unreadable file gives "" (UNKNOWN).
     // Versions here:
     // https://github.com/raspberrypi/linux/blob/rpi-5.10.y/arch/arm/boot/dts/bcm2710-rpi-cm3.dts
     private static String getPiVersionString() {
         if (!Platform.isRaspberryPi()) return "";
-        try {
-            shell.executeBashCommand("cat /proc/device-tree/model");
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
-        if (shell.getExitCode() == 0) {
-            // We expect it to be in the format "raspberry pi X model X"
-            return shell.getOutput();
-        }
+        return modelString(MODEL);
+    }
 
-        return "";
+    static String modelString(Path model) {
+        try {
+            return Files.readString(model).replace("\0", "").strip();
+        } catch (Exception e) {
+            return "";
+        }
     }
 }

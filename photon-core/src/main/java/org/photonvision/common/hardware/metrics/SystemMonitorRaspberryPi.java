@@ -18,15 +18,28 @@
 package org.photonvision.common.hardware.metrics;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.photonvision.common.util.ShellExec;
 
 public class SystemMonitorRaspberryPi extends SystemMonitor {
     private final ShellExec runCommand = new ShellExec(true, true);
+    private static final boolean HAS_VCGENCMD = onPath("vcgencmd");
+
+    private static boolean onPath(String name) {
+        String path = System.getenv("PATH");
+        if (path == null) return false;
+        for (String dir : path.split(":")) {
+            if (!dir.isEmpty() && Files.isExecutable(Path.of(dir, name))) return true;
+        }
+        return false;
+    }
 
     @Override
     public String getCpuThrottleReason() {
         int state = 0;
         String output = vcgencmd("get_throttled");
+        if (output.isBlank()) return "Unknown";
         try {
             state = Integer.decode(output);
         } catch (NumberFormatException e) {
@@ -66,15 +79,24 @@ public class SystemMonitorRaspberryPi extends SystemMonitor {
         if (cmd.isBlank()) {
             return "";
         }
+        if (!HAS_VCGENCMD) {
+            // Not on this image (e.g. busybox only): no metric, and no error on every poll.
+            return "";
+        }
         String command = "vcgencmd " + cmd;
         try {
             runCommand.executeBashCommand(command, true, false);
-            if (runCommand.getExitCode() != 0) {
-                logger.error("Bad response from vcgencmd: " + runCommand.getOutput());
+            String output = runCommand.getOutput();
+            if (runCommand.getExitCode() != 0 || output == null) {
+                logger.error("Bad response from vcgencmd: " + output);
                 return "";
-            } else {
-                return runCommand.getOutput().split("=")[1].replaceAll("[^\\d.]$", "");
             }
+            String[] parts = output.split("=");
+            if (parts.length < 2) {
+                logger.error("Bad response from vcgencmd: " + output);
+                return "";
+            }
+            return parts[1].strip().replaceAll("[^\\d.]$", "");
         } catch (IOException e) {
             logger.error("Could not run `vcgencmd`!", e);
             return "";

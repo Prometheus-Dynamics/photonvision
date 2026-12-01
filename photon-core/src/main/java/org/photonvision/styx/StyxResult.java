@@ -117,6 +117,7 @@ public record StyxResult(
         int height = b.getInt();
         int count = b.getInt();
         int madeBy = b.getInt();
+        StyxBackend.noteMadeBy(madeBy);
         long[] stages = new long[STAGES];
         for (int i = 0; i < NATIVE_STAGES; i++) stages[i] = b.getLong();
         boolean multiValid = b.getInt() != 0;

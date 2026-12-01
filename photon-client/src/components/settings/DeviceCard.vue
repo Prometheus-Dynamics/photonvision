@@ -192,7 +192,10 @@ const generalMetrics = computed<MetricItem[]>(() => {
     { header: "Image Version", value: useSettingsStore().general.imageVersion || "Unknown" },
     { header: "Hardware Model", value: useSettingsStore().general.hardwareModel || "Unknown" },
     { header: "Platform", value: useSettingsStore().general.hardwarePlatform || "Unknown" },
-    { header: "GPU Acceleration", value: useSettingsStore().general.gpuAcceleration || "None detected" }
+    {
+      header: "Acceleration",
+      value: useSettingsStore().general.acceleration || useSettingsStore().general.gpuAcceleration || "None detected"
+    }
   ];
 
   if (!useSettingsStore().network.networkingDisabled) {

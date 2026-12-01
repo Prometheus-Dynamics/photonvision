@@ -129,9 +129,9 @@ if (project.hasProperty("styxBackend") && jniPlatform == "linuxarm64") {
         doLast {
             if (!built.isFile() || !copied.isFile() || copied.length() != built.length()) {
                 throw new GradleException(
-                        "-PstyxBackend: ${copied} is missing or not ${built}; photon-styx/tools/build.sh must leave "
-                                + "libphotonstyx.so in photon-styx/target/aarch64-unknown-linux-gnu/release "
-                                + "(is CARGO_TARGET_DIR set elsewhere?)")
+                "-PstyxBackend: ${copied} is missing or not ${built}; photon-styx/tools/build.sh must leave "
+                + "libphotonstyx.so in photon-styx/target/aarch64-unknown-linux-gnu/release "
+                + "(is CARGO_TARGET_DIR set elsewhere?)")
             }
         }
     }

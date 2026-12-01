@@ -27,6 +27,7 @@ public class UIGeneralSettings {
             String version,
             String imageVersion,
             String gpuAcceleration,
+            String acceleration,
             boolean mrCalWorking,
             NeuralNetworkModelsSettings.ModelProperties[] availableModels,
             List<String> supportedBackends,
@@ -38,6 +39,7 @@ public class UIGeneralSettings {
         this.version = version;
         this.imageVersion = imageVersion;
         this.gpuAcceleration = gpuAcceleration;
+        this.acceleration = acceleration;
         this.mrCalWorking = mrCalWorking;
         this.availableModels = availableModels;
         this.supportedBackends = supportedBackends;
@@ -51,6 +53,13 @@ public class UIGeneralSettings {
     public String version;
     public String imageVersion;
     public String gpuAcceleration;
+
+    /**
+     * What processes the image when it is not the libcamera GPU path ({@link #gpuAcceleration},
+     * which the UI also reads as "GPU streams on"): with the Styx backend, the ISP that made the
+     * frames. Empty when nothing else is known.
+     */
+    public String acceleration;
     public boolean mrCalWorking;
     public NeuralNetworkModelsSettings.ModelProperties[] availableModels;
     public List<String> supportedBackends;

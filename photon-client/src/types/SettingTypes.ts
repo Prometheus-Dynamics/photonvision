@@ -7,6 +7,8 @@ export interface GeneralSettings {
   version?: string;
   imageVersion?: string;
   gpuAcceleration?: string;
+  // What processes the image when it is not the GPU path above (the Styx backend: its ISP).
+  acceleration?: string;
   hardwareModel?: string;
   hardwarePlatform?: string;
   wpilibArch?: string;

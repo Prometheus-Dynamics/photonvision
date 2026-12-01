@@ -91,4 +91,25 @@ public class NetworkUtilsTest {
     public void getMacAddressNeverThrows() {
         NetworkUtils.getMacAddress();
     }
+
+    @Test
+    public void readHostnameTakesTheFirstLineTrimmed(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("hostname");
+        Files.writeString(file, "raze-7f2a \n");
+        assertEquals("raze-7f2a", NetworkUtils.readHostname(file));
+    }
+
+    @Test
+    public void readHostnameIsEmptyForAMissingOrEmptyFile(@TempDir Path dir) throws Exception {
+        assertEquals("", NetworkUtils.readHostname(dir.resolve("absent")));
+        Path empty = dir.resolve("empty");
+        Files.writeString(empty, "");
+        assertEquals("", NetworkUtils.readHostname(empty));
+    }
+
+    @Test
+    public void actualHostnameNeverThrows() {
+        NetworkUtils.actualHostname();
+        NetworkUtils.currentInterface();
+    }
 }

@@ -158,6 +158,13 @@ const currentNetworkInterface = computed<string>({
   }
 });
 
+// The address the device has now on its default route, when PhotonVision does not manage it.
+const currentAddressText = computed<string>(() => {
+  const net = useSettingsStore().network;
+  if (!net.currentAddresses) return "Unknown";
+  return net.currentInterface ? `${net.currentAddresses} (${net.currentInterface})` : net.currentAddresses;
+});
+
 watchEffect(() => {
   // Reset temp settings on remote network settings change
   resetTempSettingsStruct();
@@ -214,8 +221,24 @@ watchEffect(() => {
           icon="mdi-information-outline"
           :variant="theme.global.current.value.dark ? 'tonal' : 'elevated'"
         />
+        <pv-input
+          v-if="!useSettingsStore().network.canManage && !useSettingsStore().network.networkingDisabled"
+          :model-value="currentAddressText"
+          label="Current Address"
+          tooltip="The address the device has now, set by the image (PhotonVision does not manage it here)"
+          :input-cols="12 - 4"
+          disabled
+        />
+        <pv-input
+          v-if="!useSettingsStore().network.canManage && !useSettingsStore().network.networkingDisabled"
+          :model-value="useSettingsStore().network.actualHostname || ''"
+          label="Hostname"
+          tooltip="The hostname the device has now, set by the image (PhotonVision does not manage it here)"
+          :input-cols="12 - 4"
+          disabled
+        />
         <pv-radio
-          v-show="!useSettingsStore().network.networkingDisabled"
+          v-show="!useSettingsStore().network.networkingDisabled && useSettingsStore().network.canManage"
           v-model="tempSettingsStruct.connectionType"
           label="IP Assignment Mode"
           tooltip="DHCP will make the radio (router) automatically assign an IP address; this may result in an IP address that changes across reboots. Static IP assignment means that you pick the IP address and it won't change."
@@ -228,7 +251,7 @@ watchEffect(() => {
           "
         />
         <pv-input
-          v-show="!useSettingsStore().network.networkingDisabled"
+          v-show="!useSettingsStore().network.networkingDisabled && useSettingsStore().network.canManage"
           v-if="tempSettingsStruct.connectionType === NetworkConnectionType.Static"
           v-model="tempSettingsStruct.staticIp"
           :input-cols="12 - 4"
@@ -241,7 +264,7 @@ watchEffect(() => {
           "
         />
         <pv-input
-          v-show="!useSettingsStore().network.networkingDisabled"
+          v-show="!useSettingsStore().network.networkingDisabled && useSettingsStore().network.canManage"
           v-model="tempSettingsStruct.hostname"
           label="Hostname"
           :input-cols="12 - 4"

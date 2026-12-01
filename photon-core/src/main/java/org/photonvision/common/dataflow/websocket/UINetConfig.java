@@ -20,6 +20,7 @@ package org.photonvision.common.dataflow.websocket;
 import io.avaje.jsonb.Json;
 import java.util.List;
 import org.photonvision.common.configuration.NetworkConfig;
+import org.photonvision.common.networking.NetworkUtils;
 import org.photonvision.common.networking.NetworkUtils.NMDeviceInfo;
 
 @Json
@@ -35,6 +36,9 @@ public class UINetConfig extends NetworkConfig {
         this.networkInterfaceNames = networkInterfaceNames;
         this.networkingDisabled = networkingDisabled;
         this.canManage = this.deviceCanManageNetwork();
+        this.actualHostname = NetworkUtils.actualHostname();
+        this.currentInterface = NetworkUtils.currentInterface();
+        this.currentAddresses = NetworkUtils.getIPAddresses(this.currentInterface);
     }
 
     public List<NMDeviceInfo> networkInterfaceNames;
@@ -42,4 +46,15 @@ public class UINetConfig extends NetworkConfig {
 
     @Json.Ignore(serialize = true)
     public boolean canManage;
+
+    /** The hostname the device has now (shown when PhotonVision does not manage the network). */
+    @Json.Ignore(serialize = true)
+    public String actualHostname = "";
+
+    /** The default route's interface now, and its addresses (shown read-only when not managed). */
+    @Json.Ignore(serialize = true)
+    public String currentInterface = "";
+
+    @Json.Ignore(serialize = true)
+    public String currentAddresses = "";
 }

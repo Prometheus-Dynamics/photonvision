@@ -34,6 +34,7 @@ import org.photonvision.common.hardware.HardwareManager;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.LogLevel;
 import org.photonvision.common.logging.Logger;
+import org.photonvision.common.networking.NetworkManager;
 import org.photonvision.common.networking.NetworkUtils;
 import org.photonvision.common.util.TimedTaskManager;
 import org.wpilib.fields.Field;
@@ -46,7 +47,6 @@ import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.networktables.StringSubscriber;
 import org.wpilib.util.Alert;
 import org.wpilib.util.Alert.Level;
-import org.wpilib.vision.camera.CameraServerJNI;
 
 public class NetworkTablesManager {
     private static final Logger logger =
@@ -255,12 +255,7 @@ public class NetworkTablesManager {
         }
 
         var config = ConfigProvider.getInstance().getConfig();
-        String hostname;
-        if (config.getNetworkConfig().shouldManage) {
-            hostname = config.getNetworkConfig().hostname;
-        } else {
-            hostname = CameraServerJNI.getHostname();
-        }
+        String hostname = clientIdentity(config.getNetworkConfig());
         if (hostname == null || hostname.isEmpty()) {
             logger.error("Cannot check hostname and camera names, hostname is not set!");
             return;
@@ -353,10 +348,31 @@ public class NetworkTablesManager {
         return m_timeSync.getOffset();
     }
 
+    /**
+     * The name this device uses on NetworkTables (client identity and the coprocessor table): the
+     * saved hostname when PhotonVision applies it, else the name the device actually has, so the
+     * robot sees the board's real name and not an unapplied default.
+     */
+    private static String clientIdentity(NetworkConfig config) {
+        return clientIdentity(
+                config, NetworkManager.getInstance().isManaging(), NetworkUtils.actualHostname());
+    }
+
+    /**
+     * {@code config.hostname} when {@code managing} (and it is set), else {@code actualHostname},
+     * else {@code config.hostname} as the last resort.
+     */
+    static String clientIdentity(NetworkConfig config, boolean managing, String actualHostname) {
+        boolean saved = config.hostname != null && !config.hostname.isBlank();
+        if (managing && saved) return config.hostname;
+        if (actualHostname != null && !actualHostname.isBlank()) return actualHostname;
+        return saved ? config.hostname : "";
+    }
+
     private void setClientMode(NetworkConfig config) {
         ntInstance.stopServer();
         ntInstance.stopClient();
-        String hostname = config.shouldManage ? config.hostname : CameraServerJNI.getHostname();
+        String hostname = clientIdentity(config);
         logger.debug("Starting NT Client with hostname: " + hostname);
         ntInstance.startClient(hostname);
         // Determine if ntServerAddress is a team number or an IP/hostname.

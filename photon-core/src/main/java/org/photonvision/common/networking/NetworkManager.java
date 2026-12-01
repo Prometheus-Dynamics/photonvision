@@ -58,6 +58,15 @@ public class NetworkManager {
     /** Whether the "no nmcli" line has been logged (once per run). */
     private static boolean toldNoNmcli = false;
 
+    /**
+     * Whether PhotonVision applies the saved network settings (hostname, addresses) on this device:
+     * management was asked for, and it is Linux, root and has nmcli. False before {@link
+     * #initialize}.
+     */
+    public boolean isManaging() {
+        return isManaged && !networkingIsDisabled;
+    }
+
     public void initialize(boolean shouldManage) {
         if (Platform.isLinux() && !NetworkUtils.nmcliIsInstalled() && !toldNoNmcli) {
             toldNoNmcli = true;

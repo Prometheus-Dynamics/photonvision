@@ -332,6 +332,37 @@ public class NetworkUtils {
     }
 
     /**
+     * This device's hostname as the kernel has it now ({@code /proc/sys/kernel/hostname} on Linux,
+     * else the local host's name). Empty when it cannot be read. Never throws.
+     */
+    public static String actualHostname() {
+        if (Platform.isLinux()) {
+            String name = readHostname(Path.of("/proc/sys/kernel/hostname"));
+            if (!name.isEmpty()) return name;
+        }
+        try {
+            return java.net.InetAddress.getLocalHost().getHostName().trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** The first line of {@code file}, trimmed, or empty. */
+    static String readHostname(Path file) {
+        try {
+            var lines = Files.readAllLines(file);
+            return lines.isEmpty() ? "" : lines.get(0).trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** The interface of this device's default route now, or empty. */
+    public static String currentInterface() {
+        return Platform.isLinux() ? defaultRouteInterface(Path.of("/proc/net/route")) : "";
+    }
+
+    /**
      * The interface of the default route with the lowest metric in {@code route} (the kernel's
      * {@code /proc/net/route}), or empty.
      */

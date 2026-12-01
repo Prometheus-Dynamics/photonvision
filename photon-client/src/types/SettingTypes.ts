@@ -70,11 +70,20 @@ export interface NetworkSettings {
   setDHCPcommand?: string;
   networkInterfaceNames: NetworkInterfaceType[];
   networkingDisabled: boolean;
+  // What the device has now, shown read-only when PhotonVision does not manage the network.
+  actualHostname?: string;
+  currentInterface?: string;
+  currentAddresses?: string;
 }
 
 export type ConfigurableNetworkSettings = Omit<
   NetworkSettings,
-  "canManage" | "networkInterfaceNames" | "networkingDisabled"
+  | "canManage"
+  | "networkInterfaceNames"
+  | "networkingDisabled"
+  | "actualHostname"
+  | "currentInterface"
+  | "currentAddresses"
 >;
 
 export const PVUsbCamera = "PVCameraInfo.PVUsbCameraInfo";

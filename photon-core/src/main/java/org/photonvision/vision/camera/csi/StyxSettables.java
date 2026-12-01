@@ -18,7 +18,9 @@ package org.photonvision.vision.camera.csi;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import org.opencv.core.Size;
 import org.photonvision.common.configuration.CameraConfiguration;
 import org.photonvision.common.logging.LogGroup;
@@ -26,6 +28,7 @@ import org.photonvision.common.logging.Logger;
 import org.photonvision.common.util.math.MathUtils;
 import org.photonvision.styx.StyxCameras;
 import org.photonvision.styx.StyxJNI;
+import org.photonvision.styx.StyxModes;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.calibration.JsonMatOfDouble;
 import org.photonvision.vision.camera.csi.LibcameraGpuSource.FPSRatedVideoMode;
@@ -35,8 +38,12 @@ import org.wpilib.util.PixelFormat;
 import org.wpilib.vision.camera.VideoMode;
 
 /**
- * Settings of a CSI camera on the Styx backend. A video mode is a Styx capture at an exact size and
- * rate, so changing it reopens the camera session. Controls map to Styx's standard controls.
+ * Settings of a camera on the Styx backend. The video modes are the ones the Styx service lists
+ * for the camera (a sensor's modes, or a V4L2 node's sizes), or the Raze OV9782's table below when
+ * the service lists none. Changing the mode switches the camera at run time: the service ends the
+ * camera's frame streams as reconfigured, and the session's readers connect again to the new
+ * mode's frames. A service that refuses the switch (or predates it) gets the old path: the session
+ * is closed, and opened again in the new mode. Controls map to Styx's standard controls.
  */
 public class StyxSettables extends VisionSourceSettables {
     private static final Logger logger = new Logger(StyxSettables.class, LogGroup.Camera);
@@ -75,6 +82,10 @@ public class StyxSettables extends VisionSourceSettables {
     private int[] crop = new int[0];
 
     private FPSRatedVideoMode currentVideoMode;
+    /** The format each service-listed mode names (none for the table's modes). */
+    private final Map<VideoMode, String> formats = new IdentityHashMap<>();
+    /** Whether the modes came from the service (which then switches them at run time). */
+    private boolean serviceModes = false;
     private long handle = 0;
     private double lastExposureUs = 20000;
     private boolean lastAutoExposure = false;
@@ -94,11 +105,45 @@ public class StyxSettables extends VisionSourceSettables {
             logger.error("Unable to load libphotonstyx", e);
         }
         videoModes = new ArrayList<>();
-        for (int[] m : MODES) {
-            videoModes.add(new FPSRatedVideoMode(PixelFormat.GRAY, m[0], m[1], m[2], m[2], 1));
+        FPSRatedVideoMode current = listServiceModes();
+        if (videoModes.isEmpty()) {
+            for (int[] m : MODES) {
+                videoModes.add(new FPSRatedVideoMode(PixelFormat.GRAY, m[0], m[1], m[2], m[2], 1));
+            }
         }
-        currentVideoMode = (FPSRatedVideoMode) videoModes.get(0);
+        currentVideoMode = current != null ? current : (FPSRatedVideoMode) videoModes.get(0);
         this.cameraPropertiesCached = true;
+    }
+
+    /**
+     * Fills {@link #videoModes} from the service's {@code modes} for this camera: each listed mode
+     * or size at 30, 60 and 120 fps where it reaches them and at its fastest. A V4L2 node's size
+     * ranges are not offered as modes (a size on a range's grid can still be switched to). Returns
+     * the mode in force, or null. Leaves the list empty when the service lists nothing.
+     */
+    private FPSRatedVideoMode listServiceModes() {
+        String styxName = StyxCameras.resolve(getConfiguration().matchedCameraInfo.path());
+        if (styxName == null) return null;
+        StyxModes.Listing listing;
+        try {
+            listing = StyxModes.parse(StyxJNI.listModes(styxName));
+        } catch (RuntimeException | UnsatisfiedLinkError e) {
+            logger.info("The Styx service lists no modes for " + styxName + ": the OV9782 table is used");
+            return null;
+        }
+        FPSRatedVideoMode current = null;
+        for (var m : listing.modes()) {
+            var rates = StyxModes.rates(m.maxFpsMilli());
+            for (int fps : rates) {
+                var mode = new FPSRatedVideoMode(PixelFormat.GRAY, m.width(), m.height(), fps, fps, 1);
+                videoModes.add(mode);
+                if (m.format() != null) formats.put(mode, m.format());
+                // The mode in force, at its fastest listed rate.
+                if (m.current() && fps == rates.get(rates.size() - 1)) current = mode;
+            }
+        }
+        serviceModes = !videoModes.isEmpty();
+        return current;
     }
 
     /** The Styx session handle, or 0 while the camera is closed. */
@@ -127,8 +172,40 @@ public class StyxSettables extends VisionSourceSettables {
     protected void setVideoModeInternal(VideoMode videoMode) {
         var mode = (FPSRatedVideoMode) videoMode;
         synchronized (CAMERA_LOCK) {
-            close();
             String styxName = StyxCameras.resolve(getConfiguration().matchedCameraInfo.path());
+            if (handle != 0 && serviceModes && styxName != null) {
+                // Switched at run time: the session goes on, its readers connect again to the new
+                // mode's frames, and the controls asked stay in force on the service.
+                try {
+                    String answer =
+                            StyxJNI.switchMode(
+                                    styxName, mode.width, mode.height, mode.fps * 1000, formats.get(mode), handle);
+                    crop = StyxJNI.cropRect(handle);
+                    currentVideoMode = mode;
+                    logger.info("Switched Styx camera " + getConfiguration().nickname + ": " + answer);
+                    return;
+                } catch (RuntimeException e) {
+                    logger.warn(
+                            "The Styx service did not switch to "
+                                    + mode.width
+                                    + "x"
+                                    + mode.height
+                                    + "@"
+                                    + mode.fps
+                                    + " ("
+                                    + e.getMessage()
+                                    + "): opening the camera again");
+                }
+            }
+            close();
+            if (styxName != null && serviceModes) {
+                // The service owns the mode: switch it first, then open the session in it.
+                try {
+                    StyxJNI.switchMode(styxName, mode.width, mode.height, mode.fps * 1000, formats.get(mode), 0);
+                } catch (RuntimeException e) {
+                    logger.error("The Styx service refused " + mode.width + "x" + mode.height + ": " + e.getMessage());
+                }
+            }
             if (styxName == null) {
                 logger.error("No Styx camera matches " + getConfiguration().matchedCameraInfo.path());
                 handle = 0;
@@ -161,6 +238,24 @@ public class StyxSettables extends VisionSourceSettables {
         if (!lastAwb) setWhiteBalanceTemp(lastColourTemp);
         setRedGain((int) Math.round(lastRedGain * 10));
         setBlueGain((int) Math.round(lastBlueGain * 10));
+    }
+
+    /**
+     * Change the camera's processed outputs on the service at run time (see {@link
+     * StyxJNI#setIspOutputs}); an open session's readers connect again to the new outputs.
+     * Returns the service's answer; throws IllegalArgumentException with its refusal.
+     */
+    public String setIspOutputs(String keys) {
+        synchronized (CAMERA_LOCK) {
+            String styxName = StyxCameras.resolve(getConfiguration().matchedCameraInfo.path());
+            if (styxName == null) {
+                throw new IllegalArgumentException(
+                        "No Styx camera matches " + getConfiguration().matchedCameraInfo.path());
+            }
+            String answer = StyxJNI.setIspOutputs(styxName, keys);
+            logger.info("Styx camera " + getConfiguration().nickname + " outputs: " + answer);
+            return answer;
+        }
     }
 
     @Override

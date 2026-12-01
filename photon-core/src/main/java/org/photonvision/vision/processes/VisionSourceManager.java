@@ -23,8 +23,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -91,7 +93,10 @@ public class VisionSourceManager implements AutoCloseable {
 
     public void registerTimedTasks() {
         TimedTaskManager.getInstance().addTask("CameraDeviceExplorer", this::pushUiUpdate, 1000);
-        if (AUTO_ACTIVATE_BUILTIN_CAMERA) {
+        if (StyxBackend.enabled()) {
+            TimedTaskManager.getInstance()
+                    .addTask("BoardCameraActivator", this::activateBoardCameras, 1000);
+        } else if (AUTO_ACTIVATE_BUILTIN_CAMERA) {
             TimedTaskManager.getInstance()
                     .addTask("BuiltinCameraActivator", this::activateBuiltinCamera, 1000);
         }
@@ -121,6 +126,46 @@ public class VisionSourceManager implements AutoCloseable {
                 return;
             }
         }
+    }
+
+    /** Prefix of the Styx ids of cameras a board declares (lemnosd's, listed by styx-service). */
+    static final String BOARD_CAMERA_PREFIX = "lemnos:";
+
+    /**
+     * Whether {@code info} is a camera the board declares: built in, so it is expected to be active
+     * without anyone assigning it. USB, V4L2 and file cameras are not.
+     */
+    static boolean isBoardCamera(PVCameraInfo info) {
+        return info instanceof PVCameraInfo.PVCSICameraInfo
+                && info.uniquePath().startsWith(BOARD_CAMERA_PREFIX);
+    }
+
+    /** Board cameras already considered this run: each is auto-assigned at most once. */
+    private final Set<String> boardCamerasConsidered = new HashSet<>();
+
+    /**
+     * Styx backend: assign each camera the board declares that has no camera config, the first time
+     * it is listed in this run. A camera with any config (active, or deactivated by the user) is left
+     * as it is; deactivation is saved with the config, so it sticks across restarts. A camera seen
+     * once is not looked at again this run, so deleting its config does not bring it straight back.
+     * Other cameras keep the stock behaviour (assigned by the user).
+     */
+    protected synchronized void activateBoardCameras() {
+        for (PVCameraInfo info : filterAllowedDevices(getConnectedCameras())) {
+            if (!isBoardCamera(info) || !boardCamerasConsidered.add(info.uniquePath())) continue;
+            if (hasCameraConfig(info)) continue;
+            logger.info("Activating the board's camera " + info.uniquePath());
+            assignUnmatchedCamera(info);
+        }
+    }
+
+    /** Whether an active module or a deactivated config already holds {@code info}'s unique path. */
+    private boolean hasCameraConfig(PVCameraInfo info) {
+        String path = info.uniquePath();
+        return vmm.getModules().stream()
+                        .anyMatch(m -> m.getCameraConfiguration().matchedCameraInfo.uniquePath().equals(path))
+                || disabledCameraConfigs.values().stream()
+                        .anyMatch(c -> c.matchedCameraInfo.uniquePath().equals(path));
     }
 
     /**

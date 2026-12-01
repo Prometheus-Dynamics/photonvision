@@ -20,6 +20,8 @@ package org.photonvision.common.hardware.metrics;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import org.photonvision.common.util.ShellExec;
 
 public class SystemMonitorRaspberryPi extends SystemMonitor {
@@ -47,6 +49,12 @@ public class SystemMonitorRaspberryPi extends SystemMonitor {
      */
     private static final Path UNDER_VOLTAGE = findUnderVoltage(Path.of("/sys/class/hwmon"));
 
+    /** The CPU's thermal zone: its temperature and trip points. */
+    private static final Path THERMAL_ZONE = Path.of("/sys/class/thermal/thermal_zone0");
+
+    /** The CPU's frequency policy: a kernel cap shows as a lower {@code scaling_max_freq}. */
+    private static final Path CPUFREQ = Path.of("/sys/devices/system/cpu/cpufreq/policy0");
+
     /** Reported when neither vcgencmd nor the kernel says anything about throttling. */
     static final String NOT_AVAILABLE = "Not available";
 
@@ -60,7 +68,7 @@ public class SystemMonitorRaspberryPi extends SystemMonitor {
                 logger.warn("Could not parse return value: " + output);
             }
         }
-        return throttleFromKernel(THROTTLED, UNDER_VOLTAGE);
+        return throttleFromKernel(THROTTLED, UNDER_VOLTAGE, THERMAL_ZONE, CPUFREQ);
     }
 
     /** The firmware's throttled bits as PV names them, the most pressing first. */
@@ -77,12 +85,20 @@ public class SystemMonitorRaspberryPi extends SystemMonitor {
         return "None";
     }
 
-    /**
-     * The throttle state from the kernel: the firmware's bits when {@code throttled} is readable,
-     * else under-voltage alone from {@code underVoltage} (temperature is not known then, and the
-     * answer says so), else {@link #NOT_AVAILABLE}.
-     */
     static String throttleFromKernel(Path throttled, Path underVoltage) {
+        return throttleFromKernel(throttled, underVoltage, null, null);
+    }
+
+    /**
+     * The throttle state from the kernel: the firmware's bits when {@code throttled} is readable.
+     * Otherwise what the kernel can tell, each named when it was checked: under-voltage from
+     * {@code underVoltage} ("LOW VOLTAGE"), the thermal zone at or above its lowest passive or hot
+     * trip point ("HIGH TEMP"), and the CPU's frequency capped below its hardware maximum
+     * ("Frequency capped"). "None (checked: ...)" when none is set; {@link #NOT_AVAILABLE} when
+     * nothing could be checked.
+     */
+    static String throttleFromKernel(
+            Path throttled, Path underVoltage, Path thermalZone, Path cpufreq) {
         if (throttled != null) {
             try {
                 String text = Files.readString(throttled).strip();
@@ -92,16 +108,56 @@ public class SystemMonitorRaspberryPi extends SystemMonitor {
                 // Fall through to the voltage alarm.
             }
         }
-        if (underVoltage != null) {
-            try {
-                return Files.readString(underVoltage).strip().equals("1")
-                        ? "LOW VOLTAGE"
-                        : "None (voltage only; temperature not reported)";
-            } catch (Exception e) {
-                // Fall through.
-            }
+        List<String> set = new ArrayList<>();
+        List<String> checked = new ArrayList<>();
+        Long alarm = readLong(underVoltage);
+        if (alarm != null) {
+            checked.add("voltage");
+            if (alarm == 1) set.add("LOW VOLTAGE");
         }
+        Long trip = lowestThrottleTrip(thermalZone);
+        Long temp = thermalZone == null ? null : readLong(thermalZone.resolve("temp"));
+        if (trip != null && temp != null) {
+            checked.add("temperature trip");
+            if (temp >= trip) set.add("HIGH TEMP");
+        }
+        Long max = cpufreq == null ? null : readLong(cpufreq.resolve("scaling_max_freq"));
+        Long hw = cpufreq == null ? null : readLong(cpufreq.resolve("cpuinfo_max_freq"));
+        if (max != null && hw != null) {
+            checked.add("frequency cap");
+            if (max < hw) set.add("Frequency capped");
+        }
+        if (!set.isEmpty()) return String.join(", ", set);
+        if (!checked.isEmpty()) return "None (checked: " + String.join(", ", checked) + ")";
         return NOT_AVAILABLE;
+    }
+
+    /** The lowest trip point of type passive or hot in {@code zone}, millidegrees; null if none. */
+    static Long lowestThrottleTrip(Path zone) {
+        if (zone == null) return null;
+        Long lowest = null;
+        for (int i = 0; i < 64; i++) {
+            Path type = zone.resolve("trip_point_" + i + "_type");
+            if (!Files.isReadable(type)) break;
+            try {
+                String t = Files.readString(type).strip();
+                if (!t.equals("passive") && !t.equals("hot")) continue;
+            } catch (Exception e) {
+                continue;
+            }
+            Long at = readLong(zone.resolve("trip_point_" + i + "_temp"));
+            if (at != null && (lowest == null || at < lowest)) lowest = at;
+        }
+        return lowest;
+    }
+
+    private static Long readLong(Path file) {
+        if (file == null) return null;
+        try {
+            return Long.parseLong(Files.readString(file).strip());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**

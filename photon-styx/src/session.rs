@@ -25,7 +25,7 @@ use styx_controls::{Control, ControlValue, FrameMetadata, Hop, MadeBy};
 use styx_frame::FrameLease;
 use styx_jpeg::{JpegEncoder, PlanarInput};
 use styx_preview::{Preview, PreviewConfig};
-use styx_socket::{Frame, Next, ReadError, Reader};
+use styx_socket::{Frame, Next, ReadError, Reader, StreamEnd};
 
 use crate::calibrate::{self, Board};
 use crate::config::PipelineConfig;
@@ -431,7 +431,7 @@ pub fn writes_for(kind: i32, value: f64) -> Result<Vec<Write>, String> {
 }
 
 /// The service's control socket: `PHOTON_STYX_CONTROL_SOCKET`, else the service's default.
-fn control_socket() -> PathBuf {
+pub(crate) fn control_socket() -> PathBuf {
     std::env::var_os(CONTROL_SOCKET_ENV).map_or_else(|| PathBuf::from(DEFAULT_CONTROL_SOCKET), PathBuf::from)
 }
 
@@ -454,10 +454,41 @@ fn connect_within(path: PathBuf) -> Result<Reader, String> {
         .map_err(|_| "the service did not answer".to_string())?
 }
 
-/// What a reader gave: a frame, a stall or resume edge, or nothing before the deadline.
+/// How long a reader keeps trying to connect again after a run-time change: the service opens the
+/// camera again in the new mode first (its own bound for a switch's first frame is 2 s plus a frame
+/// period).
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// [`connect_within`], tried again until [`RECONNECT_TIMEOUT`] while the socket refuses (a
+/// change in progress).
+fn reconnect_within(path: &std::path::Path) -> Result<Reader, String> {
+    let deadline = Instant::now() + RECONNECT_TIMEOUT;
+    loop {
+        match connect_within(path.to_path_buf()) {
+            Ok(reader) => return Ok(reader),
+            Err(e) if Instant::now() >= deadline => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// The end code a Styx service writes when it ends a camera's frame sockets for a run-time
+/// change (a mode switch, the ISP's outputs changed): the camera goes on, and its readers connect
+/// again on the same paths for the new frames. Styx `next` 48186131's `StreamEnd` predates it and
+/// reads it as `Unknown(4)` (`ENDED_RECONFIGURED` in later Styx).
+const ENDED_RECONFIGURED: u32 = 4;
+
+/// Whether `error` is the end of a run-time change, after which the camera goes on.
+fn reconfigured(error: &ReadError) -> bool {
+    matches!(error, ReadError::Ended(StreamEnd::Unknown(ENDED_RECONFIGURED)))
+}
+
+/// What a reader gave: a frame, a stall or resume edge, the stream ended for a run-time change,
+/// or nothing before the deadline.
 enum Got {
     Frame(Frame),
     Edge,
+    Reconfigured,
     Timeout,
 }
 
@@ -475,14 +506,17 @@ fn next_from(reader: &mut Reader, deadline: Instant) -> Result<Got, String> {
                 reader.wait(Some(left)).map_err(|e| format!("the camera's socket: {e}"))?;
             }
             Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => return Ok(Got::Edge),
+            Err(e) if reconfigured(&e) => return Ok(Got::Reconfigured),
             Err(ReadError::Ended(_)) => return Err("the camera stopped".into()),
             Err(e) => return Err(format!("the camera failed: {e:?}")),
         }
     }
 }
 
-/// Takes every level the ISP output 1 reader has ready, without waiting, into `pairer`.
-fn drain_levels(reader: &mut Reader, pairer: &mut Pairer<Frame, Frame>) -> Result<Vec<Emit<Frame, Frame>>, String> {
+/// Takes every level the ISP output 1 reader has ready, without waiting, into `pairer`. A level
+/// stream ended for a run-time change is `Ok` with `true`: the reader is done, and connects again
+/// when ISP output 0 does.
+fn drain_levels(reader: &mut Reader, pairer: &mut Pairer<Frame, Frame>) -> Result<(Vec<Emit<Frame, Frame>>, bool), String> {
     let mut out = Vec::new();
     loop {
         match reader.next_event() {
@@ -491,8 +525,12 @@ fn drain_levels(reader: &mut Reader, pairer: &mut Pairer<Frame, Frame>) -> Resul
                     out.extend(pairer.push_level(frame.lease().id(), made, frame));
                 }
             }
-            Ok(Next::Idle) => return Ok(out),
+            Ok(Next::Idle) => return Ok((out, false)),
             Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => out.extend(pairer.flush()),
+            Err(e) if reconfigured(&e) => {
+                out.extend(pairer.flush());
+                return Ok((out, true));
+            }
             Err(e) => return Err(format!("the level stream failed: {e:?}")),
         }
     }
@@ -514,6 +552,11 @@ struct Capture {
     board_request: Option<Board>,
     /// The made-by of the last frame (diagnostics: PiSP or soft, per camera).
     made_by: Option<MadeBy>,
+    /// The next frame's crop replaces [`Session::crop`] (set when the streams come back after a
+    /// run-time change, whose mode may be another window of the sensor).
+    crop_stale: bool,
+    /// Run-time changes the readers came back from (diagnostics).
+    reconfigures: u64,
 }
 
 pub struct Session {
@@ -522,8 +565,13 @@ pub struct Session {
     camera: String,
     control: Mutex<ControlClient>,
     /// Where the opened mode's frames sit in the sensor's full field (`x, y, width, height`),
-    /// when the mode is a window of it; read from the first frame.
-    crop: Option<[i32; 4]>,
+    /// when the mode is a window of it; read from the first frame, and again after a run-time
+    /// change.
+    crop: Mutex<Option<[i32; 4]>>,
+    /// ISP output 0's socket and ISP output 1's (the level), connected again after a run-time
+    /// change.
+    isp0: PathBuf,
+    level_path: PathBuf,
     preview: Mutex<Option<Preview<()>>>,
     /// The raw preview's reader, while someone watches it (the preview encodes only then).
     watch: Mutex<Option<Reader>>,
@@ -590,11 +638,15 @@ impl Session {
                 isp0.display()
             ));
         }
-        let mut frames = connect_within(isp0)?;
+        let mut frames = connect_within(isp0.clone())?;
         // The first frame gives the mode's crop and checks the mode asked for (the ISP's size).
-        let first = match next_from(&mut frames, Instant::now() + Duration::from_millis(2000))? {
-            Got::Frame(frame) => frame,
-            _ => return Err("the camera sent no frame".into()),
+        let first = loop {
+            match next_from(&mut frames, Instant::now() + Duration::from_millis(2000))? {
+                Got::Frame(frame) => break frame,
+                // A change in progress as the camera is opened: its new frames are on a new ring.
+                Got::Reconfigured => frames = reconnect_within(&isp0)?,
+                _ => return Err("the camera sent no frame".into()),
+            }
         };
         let format = first.lease().format();
         if width != 0 && height != 0 && (format.resolution.width.get(), format.resolution.height.get()) != (width, height) {
@@ -637,7 +689,9 @@ impl Session {
         Ok(Self {
             camera,
             control: Mutex::new(control),
-            crop,
+            crop: Mutex::new(crop),
+            isp0,
+            level_path,
             capture: Mutex::new(Capture {
                 frames: Some(frames),
                 levels,
@@ -649,6 +703,8 @@ impl Session {
                 sequence: 0,
                 board_request: None,
                 made_by: None,
+                crop_stale: false,
+                reconfigures: 0,
             }),
             preview: Mutex::new(Some(preview)),
             watch: Mutex::new(None),
@@ -661,7 +717,60 @@ impl Session {
     /// The mode's window in the sensor's full field (`x, y, width, height`), or `None` for a
     /// full-field mode.
     pub fn crop(&self) -> Option<[i32; 4]> {
-        self.crop
+        *lock(&self.crop)
+    }
+
+    /// Switches the camera's mode at run time (see [`crate::modes::switch`]). Once the service
+    /// answers `switched`, the new mode's crop is read from its first ISP output 0 frame, so
+    /// [`Self::crop`] is the new mode's when this returns; the session's own readers connect again
+    /// as their streams end.
+    pub fn switch_mode(&self, width: u32, height: u32, fps_milli: u32, format: Option<&str>) -> Result<String, String> {
+        let answer = crate::modes::switch(&self.camera, width, height, fps_milli, format)?;
+        if answer.starts_with("switched") {
+            let crop = reconnect_within(&self.isp0).ok().and_then(|mut reader| {
+                loop {
+                    match next_from(&mut reader, Instant::now() + Duration::from_secs(2)) {
+                        Ok(Got::Frame(frame)) => {
+                            return Some(FrameMetadata::from_bytes(frame.user()).and_then(|meta| crop_of(&meta)));
+                        }
+                        Ok(Got::Edge) => {}
+                        _ => return None,
+                    }
+                }
+            });
+            match crop {
+                Some(crop) => *lock(&self.crop) = crop,
+                None => eprintln!("photonstyx: no frame after the switch: the crop is read from the next one"),
+            }
+        }
+        Ok(answer)
+    }
+
+    /// Run-time changes (mode switches, ISP output changes) the session's readers came back
+    /// from.
+    pub fn reconfigures(&self) -> u64 {
+        lock(&self.capture).reconfigures
+    }
+
+    /// Connects the readers again after the service ended the camera's sockets for a run-time
+    /// change: ISP output 0 on its path, and ISP output 1 when the service publishes it now. Frames
+    /// held for pairing were flushed first; the next frame's crop is read again.
+    fn reconnect(&self, capture: &mut Capture) -> Result<(), String> {
+        capture.frames = None;
+        capture.levels = None;
+        capture.frames = Some(
+            reconnect_within(&self.isp0)
+                .map_err(|e| format!("the camera did not come back after a run-time change: {e}"))?,
+        );
+        if self.level_path.exists() {
+            match connect_within(self.level_path.clone()) {
+                Ok(reader) => capture.levels = Some(reader),
+                Err(e) => eprintln!("photonstyx: no pyramid level after a run-time change ({e}): detecting on the full frame"),
+            }
+        }
+        capture.crop_stale = true;
+        capture.reconfigures += 1;
+        Ok(())
     }
 
     /// The made-by of the last frame (PiSP or soft), `None` before the first frame.
@@ -755,10 +864,28 @@ impl Session {
         let emitted = match got {
             Got::Timeout => return Ok(false),
             Got::Edge => capture.pairer.flush(),
+            Got::Reconfigured => {
+                // The old mode's frames still held for pairing go out unpaired; the readers then
+                // connect again for the new mode's (or the new outputs') frames.
+                let out = capture.pairer.flush();
+                self.reconnect(capture)?;
+                out
+            }
             Got::Frame(frame) => {
+                if capture.crop_stale {
+                    capture.crop_stale = false;
+                    *lock(&self.crop) = FrameMetadata::from_bytes(frame.user()).and_then(|meta| crop_of(&meta));
+                }
                 // Levels that are ready now go first: they may pair with the frame held from the last call.
                 let mut out = match capture.levels.as_mut() {
-                    Some(levels) => drain_levels(levels, &mut capture.pairer)?,
+                    Some(levels) => {
+                        let (out, ended) = drain_levels(levels, &mut capture.pairer)?;
+                        if ended {
+                            // Its new stream is connected with ISP output 0's, when that ends.
+                            capture.levels = None;
+                        }
+                        out
+                    }
                     None => Vec::new(),
                 };
                 let made = MadeBy::of(frame.user()).ok_or("the frame's made-by is not a version this build reads")?;

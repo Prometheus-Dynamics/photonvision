@@ -8,6 +8,7 @@ pub mod calibrate;
 pub mod config;
 pub mod detect;
 pub mod geometry;
+pub mod modes;
 pub mod overlay;
 pub mod pack;
 pub mod session;
@@ -323,4 +324,94 @@ fn split_views(sizes: &[i32], ids: &[i32], corners: &[f64]) -> Result<Vec<calibr
         return Err(format!("the view sizes name {at} corners, but {} were given", ids.len()));
     }
     Ok(views)
+}
+
+/// Strings from `items` as a Java `String[]`.
+fn string_array<'l>(env: &mut JNIEnv<'l>, items: &[String]) -> Result<JObjectArray<'l>, String> {
+    let string_class = env.find_class("java/lang/String").map_err(|e| e.to_string())?;
+    let array = env
+        .new_object_array(items.len() as i32, string_class, JString::default())
+        .map_err(|e| e.to_string())?;
+    for (i, item) in items.iter().enumerate() {
+        let js = env.new_string(item).map_err(|e| e.to_string())?;
+        env.set_object_array_element(&array, i as i32, js).map_err(|e| e.to_string())?;
+    }
+    Ok(array)
+}
+
+/// The camera's modes or sizes, one line each (see `modes::jni_lines`). An `IllegalStateException`
+/// when the service does not answer `modes` (one built before it).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_photonvision_styx_StyxJNI_listModes<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    camera: JString<'l>,
+) -> JObjectArray<'l> {
+    guarded(&mut env, "java/lang/IllegalStateException", JObjectArray::default(), |env| {
+        let camera: String = env.get_string(&camera).map_err(|e| e.to_string())?.into();
+        let lines = modes::jni_lines(&modes::list(&camera)?);
+        string_array(env, &lines)
+    })
+}
+
+/// Switches the camera's mode at run time (`fpsMilli` 0 for the mode's fastest, `format` null to
+/// keep the one in force); the service's answer line. With `handle` an open session of the
+/// camera, its crop is the new mode's on return and its readers connect again on their own; 0 for
+/// a camera not open. An `IllegalArgumentException` carries the service's refusal.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_photonvision_styx_StyxJNI_switchMode<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    camera: JString<'l>,
+    width: jint,
+    height: jint,
+    fps_milli: jint,
+    format: JString<'l>,
+    handle: jlong,
+) -> JString<'l> {
+    guarded(&mut env, "java/lang/IllegalArgumentException", JString::default(), |env| {
+        let camera: String = env.get_string(&camera).map_err(|e| e.to_string())?.into();
+        let format: Option<String> = if format.is_null() {
+            None
+        } else {
+            Some(env.get_string(&format).map_err(|e| e.to_string())?.into())
+        };
+        let (width, height, fps_milli) = (width.max(0) as u32, height.max(0) as u32, fps_milli.max(0) as u32);
+        let answer = if handle != 0 {
+            session(handle)?.switch_mode(width, height, fps_milli, format.as_deref())?
+        } else {
+            modes::switch(&camera, width, height, fps_milli, format.as_deref())?
+        };
+        env.new_string(answer).map_err(|e| e.to_string())
+    })
+}
+
+/// Changes the camera's processed outputs at run time from space-separated keys
+/// (`format=<fourcc> size=<W>x<H>|raw second=<fourcc>:<W>x<H>|off`); the service's answer line.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_photonvision_styx_StyxJNI_setIspOutputs<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    camera: JString<'l>,
+    keys: JString<'l>,
+) -> JString<'l> {
+    guarded(&mut env, "java/lang/IllegalArgumentException", JString::default(), |env| {
+        let camera: String = env.get_string(&camera).map_err(|e| e.to_string())?.into();
+        let keys: String = env.get_string(&keys).map_err(|e| e.to_string())?.into();
+        let keys: Vec<&str> = keys.split_ascii_whitespace().collect();
+        let answer = modes::isp(&camera, &keys)?;
+        env.new_string(answer).map_err(|e| e.to_string())
+    })
+}
+
+/// Run-time changes the session's readers came back from.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_photonvision_styx_StyxJNI_reconfigures(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+) -> jlong {
+    guarded(&mut env, "java/lang/IllegalStateException", 0, |_| {
+        Ok(session(handle)?.reconfigures() as jlong)
+    })
 }

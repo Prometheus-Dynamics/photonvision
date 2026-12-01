@@ -138,4 +138,32 @@ public final class StyxJNI {
      */
     public static native double[] calibrate(
             String boardJson, String lensModel, int[] viewSizes, int[] ids, double[] corners);
+
+    /**
+     * The camera's modes (a sensor's) or sizes and size ranges (a V4L2 node's), one line each: see
+     * {@link StyxModes#parse}. Throws IllegalStateException when the service has no {@code modes}
+     * command (one built before it).
+     */
+    public static native String[] listModes(String camera);
+
+    /**
+     * Switch the camera's mode at run time ({@code fpsMilli} 0 for the mode's fastest, {@code
+     * format} null to keep the one in force). With {@code handle} an open session of the camera,
+     * its frames continue in the new mode (its readers connect again) and {@link #cropRect} is the
+     * new mode's on return; 0 for a camera not open. Returns the service's answer ({@code switched
+     * ...} or {@code pending ...}); throws IllegalArgumentException with the service's refusal.
+     */
+    public static native String switchMode(
+            String camera, int width, int height, int fpsMilli, String format, long handle);
+
+    /**
+     * Change the camera's processed outputs at run time from space-separated keys: {@code
+     * format=<fourcc>}, {@code size=<W>x<H>} or {@code size=raw}, {@code second=<fourcc>:<W>x<H>}
+     * or {@code second=off}. Returns the service's answer; throws IllegalArgumentException with its
+     * refusal.
+     */
+    public static native String setIspOutputs(String camera, String keys);
+
+    /** Run-time changes (mode switches, output changes) the session's readers came back from. */
+    public static native long reconfigures(long handle);
 }

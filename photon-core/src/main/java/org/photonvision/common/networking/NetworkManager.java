@@ -55,7 +55,16 @@ public class NetworkManager {
     private boolean isManaged = false;
     public boolean networkingIsDisabled = false; // Passed in via CLI
 
+    /** Whether the "no nmcli" line has been logged (once per run). */
+    private static boolean toldNoNmcli = false;
+
     public void initialize(boolean shouldManage) {
+        if (Platform.isLinux() && !NetworkUtils.nmcliIsInstalled() && !toldNoNmcli) {
+            toldNoNmcli = true;
+            logger.info(
+                    "nmcli is not installed: PhotonVision does not manage the network on this device"
+                            + " (addresses and hostname are the image's)");
+        }
         isManaged = shouldManage && !networkingIsDisabled;
         if (!isManaged) {
             logger.info("Network management is disabled.");
@@ -75,7 +84,7 @@ public class NetworkManager {
         }
 
         if (!NetworkUtils.nmcliIsInstalled()) {
-            logger.error("Cannot manage network without nmcli!");
+            // Said once above, at info: an image without NetworkManager is not an error.
             this.networkingIsDisabled = true;
             return;
         }

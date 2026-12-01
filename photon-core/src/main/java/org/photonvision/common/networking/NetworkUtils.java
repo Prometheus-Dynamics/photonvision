@@ -19,9 +19,11 @@ package org.photonvision.common.networking;
 
 import io.avaje.jsonb.Json;
 import java.io.IOException;
-import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -30,7 +32,6 @@ import org.photonvision.common.hardware.Platform;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
 import org.photonvision.common.util.ShellExec;
-import org.wpilib.networktables.NetworkTableInstance;
 
 public class NetworkUtils {
     private static final Logger logger = new Logger(NetworkUtils.class, LogGroup.General);
@@ -70,16 +71,24 @@ public class NetworkUtils {
         }
     }
 
-    public static boolean nmcliIsInstalled() {
-        var shell = new ShellExec(true, false);
-        try {
-            shell.executeBashCommand("nmcli --version");
+    /** Whether nmcli is on this machine: looked up once on PATH, with no command run. */
+    private static final boolean NMCLI = Platform.isLinux() && onPath("nmcli");
 
-            return shell.getExitCode() == 0;
-        } catch (IOException e) {
-            logger.error("Could not query nmcli version", e);
-            return false;
+    /**
+     * Whether nmcli is installed. Without it PhotonVision does not manage the network (an image
+     * with no NetworkManager leaves the network to the image).
+     */
+    public static boolean nmcliIsInstalled() {
+        return NMCLI;
+    }
+
+    static boolean onPath(String name) {
+        String path = System.getenv("PATH");
+        String dirs = (path == null ? "" : path + ":") + "/usr/bin:/bin:/usr/sbin:/sbin";
+        for (String dir : dirs.split(":")) {
+            if (!dir.isEmpty() && Files.isExecutable(Path.of(dir, name))) return true;
         }
+        return false;
     }
 
     private static List<NMDeviceInfo> allInterfaces = null;
@@ -94,7 +103,8 @@ public class NetworkUtils {
         }
         var ret = new ArrayList<NMDeviceInfo>();
 
-        if (Platform.isLinux()) {
+        // Without nmcli there are no NetworkManager devices to list: no command, no error.
+        if (Platform.isLinux() && nmcliIsInstalled()) {
             String out = null;
             try {
                 var shell = new ShellExec(true, false);
@@ -144,7 +154,7 @@ public class NetworkUtils {
             }
         }
         if (!ret.equals(allInterfaces)) {
-            if (ret.isEmpty()) {
+            if (ret.isEmpty() && nmcliIsInstalled()) {
                 logger.error("Unable to identify network interfaces!");
             } else {
                 logger.debug("Found network interfaces: " + ret);
@@ -262,59 +272,96 @@ public class NetworkUtils {
      *
      * @return The MAC address.
      */
+    /** One network interface as {@link #chooseMacAddress} sees it. */
+    record Iface(String name, boolean up, boolean loopback, byte[] mac) {}
+
+    /**
+     * This device's MAC address, for the coprocessor table: the configured interface's, else the
+     * interface with the default route, else the first interface that is up, not loopback and has a
+     * hardware address. Empty when there is none. Never throws.
+     */
     public static String getMacAddress() {
-        var config = ConfigProvider.getInstance().getConfig().getNetworkConfig();
         try {
-            // Not managed? See if we're connected to a network. General assumption is one interface in
-            // use at a time
-            if (config.networkManagerIface == null || config.networkManagerIface.isBlank()) {
-                // Use NT client IP address to find the interface in use
-                if (!config.runNTServer) {
-                    var conn = NetworkTableInstance.getDefault().getConnections();
-                    if (conn.length > 0 && !conn[0].remoteIp.equals("127.0.0.1")) {
-                        var addr = InetAddress.getByName(conn[0].remoteIp);
-                        return formatMacAddress(NetworkInterface.getByInetAddress(addr).getHardwareAddress());
-                    }
-                }
-                // Connected to a localhost server or we are the server? Try resolving ourselves. Only
-                // returns a localhost address when there's no other interface available on Windows, but
-                // like to return a localhost address on Linux
-                var localIface = NetworkInterface.getByInetAddress(InetAddress.getLocalHost());
-                if (localIface != null) {
-                    byte[] mac = localIface.getHardwareAddress();
-                    if (mac != null) {
-                        return formatMacAddress(mac);
-                    }
-                }
-                // Fine. Just find something with a MAC address
-                for (var iface : NetworkInterface.networkInterfaces().toList()) {
-                    if (iface.isUp() && iface.getHardwareAddress() != null) {
-                        return formatMacAddress(iface.getHardwareAddress());
-                    }
-                }
-            } else { // Managed? We should have a working interface available
-                var iface = NetworkInterface.getByName(config.networkManagerIface);
-                if (iface != null) {
-                    byte[] mac = iface.getHardwareAddress();
-                    if (mac != null) {
-                        return formatMacAddress(mac);
-                    } else {
-                        logger.error("No MAC address found for " + config.networkManagerIface);
-                    }
+            String configured = "";
+            try {
+                configured = ConfigProvider.getInstance().getConfig().getNetworkConfig().networkManagerIface;
+            } catch (Exception e) {
+                // No config yet: no configured interface.
+            }
+            List<Iface> ifaces = new ArrayList<>();
+            for (var iface : NetworkInterface.networkInterfaces().toList()) {
+                try {
+                    ifaces.add(
+                            new Iface(
+                                    iface.getName(), iface.isUp(), iface.isLoopback(), iface.getHardwareAddress()));
+                } catch (Exception e) {
+                    // An interface that went away while listed.
                 }
             }
+            return chooseMacAddress(configured, defaultRouteInterface(Path.of("/proc/net/route")), ifaces);
         } catch (Exception e) {
-            logger.error("Error getting MAC address", e);
+            logger.debug("No MAC address: " + e);
+            return "";
+        }
+    }
+
+    /**
+     * The MAC address of {@code configured} if it has one, else of {@code defaultRoute}'s
+     * interface, else of the first interface that is up, not loopback and has one, formatted as
+     * {@code AA-BB-CC-DD-EE-FF}. Empty when none has one.
+     */
+    static String chooseMacAddress(String configured, String defaultRoute, List<Iface> ifaces) {
+        for (String wanted : new String[] {configured, defaultRoute}) {
+            if (wanted == null || wanted.isBlank()) continue;
+            for (Iface iface : ifaces) {
+                if (iface.name().equals(wanted) && hasMac(iface)) return formatMacAddress(iface.mac());
+            }
+        }
+        for (Iface iface : ifaces) {
+            if (iface.up() && !iface.loopback() && hasMac(iface)) return formatMacAddress(iface.mac());
         }
         return "";
     }
 
-    private static String formatMacAddress(byte[] mac) {
-        StringBuilder sb = new StringBuilder(17);
-        sb.append(String.format("%02X", mac[0]));
-        for (int i = 1; i < mac.length; i++) {
-            sb.append(String.format("-%02X", mac[i]));
+    private static boolean hasMac(Iface iface) {
+        if (iface.mac() == null || iface.mac().length == 0) return false;
+        for (byte b : iface.mac()) {
+            if (b != 0) return true;
         }
-        return sb.toString();
+        return false;
+    }
+
+    /**
+     * The interface of the default route with the lowest metric in {@code route} (the kernel's
+     * {@code /proc/net/route}), or empty.
+     */
+    static String defaultRouteInterface(Path route) {
+        String best = "";
+        long bestMetric = Long.MAX_VALUE;
+        try {
+            for (String line : Files.readAllLines(route)) {
+                String[] f = line.trim().split("\\s+");
+                // Iface Destination Gateway Flags RefCnt Use Metric Mask ...
+                if (f.length < 8 || f[0].equals("Iface")) continue;
+                if (!f[1].equals("00000000") || !f[7].equals("00000000")) continue;
+                long metric;
+                try {
+                    metric = Long.parseLong(f[6]);
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                if (metric < bestMetric) {
+                    bestMetric = metric;
+                    best = f[0];
+                }
+            }
+        } catch (Exception e) {
+            return "";
+        }
+        return best;
+    }
+
+    private static String formatMacAddress(byte[] mac) {
+        return HexFormat.ofDelimiter("-").withUpperCase().formatHex(mac);
     }
 }

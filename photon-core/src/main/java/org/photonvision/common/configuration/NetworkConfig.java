@@ -20,6 +20,7 @@ package org.photonvision.common.configuration;
 import io.avaje.jsonb.Json;
 import org.photonvision.common.hardware.Platform;
 import org.photonvision.common.networking.NetworkMode;
+import org.photonvision.common.networking.NetworkUtils;
 
 @Json
 public class NetworkConfig {
@@ -100,8 +101,12 @@ public class NetworkConfig {
         this.shouldManage = shouldManage && this.deviceCanManageNetwork();
     }
 
+    /**
+     * Whether PhotonVision can manage this device's network: Linux with nmcli. An image without
+     * NetworkManager leaves the network to the image, and PhotonVision never runs nmcli there.
+     */
     protected boolean deviceCanManageNetwork() {
-        return Platform.isLinux();
+        return Platform.isLinux() && NetworkUtils.nmcliIsInstalled();
     }
 
     @Override

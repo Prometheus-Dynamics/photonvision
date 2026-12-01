@@ -205,6 +205,15 @@ watchEffect(() => {
           icon="mdi-alert-circle-outline"
           :variant="theme.global.current.value.dark ? 'tonal' : 'elevated'"
         />
+        <v-alert
+          v-if="!useSettingsStore().network.canManage && !useSettingsStore().network.networkingDisabled"
+          class="pt-3 pb-3"
+          color="buttonActive"
+          density="compact"
+          text="This device has no NetworkManager (nmcli): PhotonVision does not manage the network here. Addresses and the hostname are the image's."
+          icon="mdi-information-outline"
+          :variant="theme.global.current.value.dark ? 'tonal' : 'elevated'"
+        />
         <pv-radio
           v-show="!useSettingsStore().network.networkingDisabled"
           v-model="tempSettingsStruct.connectionType"

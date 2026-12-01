@@ -21,13 +21,13 @@ import org.photonvision.vision.frame.FrameThresholdType;
 import org.photonvision.vision.pipeline.result.CVPipelineResult;
 
 /**
- * An AprilTag pipeline on the Styx backend. The web UI only knows PhotonVision's AprilTag
- * pipeline, whose OpenCV detector has no pixels to read on a Styx camera, so on that backend an
- * AprilTag pipeline runs Eidos ({@link EidosAprilTagPipeline}) with the AprilTag settings the UI
- * edits: the tag family, hamming distance and multi-target settings carry over, and "draw on the
- * output" turns the processed stream on. The decimate, blur, threads and refinement settings are
- * OpenCV detector settings and do not apply. 3D mode (solvePNPEnabled) turns the pose solve,
- * the multi-tag solve and the 3D box on the processed stream on.
+ * An AprilTag pipeline on the Styx backend. The web UI only knows PhotonVision's AprilTag pipeline,
+ * whose OpenCV detector has no pixels to read on a Styx camera, so on that backend an AprilTag
+ * pipeline runs Eidos ({@link EidosAprilTagPipeline}) with the AprilTag settings the UI edits: the
+ * tag family, hamming distance and multi-target settings carry over, and "draw on the output" turns
+ * the processed stream on. The decimate, blur, threads and refinement settings are OpenCV detector
+ * settings and do not apply. 3D mode (solvePNPEnabled) turns the pose solve, the multi-tag solve
+ * and the 3D box on the processed stream on.
  */
 public class StyxAprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipelineSettings> {
     private final EidosAprilTagPipeline eidos = new EidosAprilTagPipeline();

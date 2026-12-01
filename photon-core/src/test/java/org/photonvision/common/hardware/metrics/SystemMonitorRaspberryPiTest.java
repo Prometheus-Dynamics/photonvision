@@ -59,8 +59,7 @@ public class SystemMonitorRaspberryPiTest {
         Path alarm = SystemMonitorRaspberryPi.findUnderVoltage(sys.resolve("hwmon"));
         assertEquals(volt.resolve("in0_lcrit_alarm"), alarm);
         assertEquals(
-                "None (checked: voltage)",
-                SystemMonitorRaspberryPi.throttleFromKernel(null, alarm));
+                "None (checked: voltage)", SystemMonitorRaspberryPi.throttleFromKernel(null, alarm));
         Files.writeString(alarm, "1\n");
         assertEquals("LOW VOLTAGE", SystemMonitorRaspberryPi.throttleFromKernel(null, alarm));
     }

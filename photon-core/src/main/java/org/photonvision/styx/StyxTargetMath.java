@@ -30,8 +30,8 @@ import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation3d;
 
 /**
- * Turns Styx/Eidos detections into PhotonVision's result types, with the same formulas as
- * {@code TrackedTarget} (AprilTag path) and {@code TargetCalculations}, but without OpenCV.
+ * Turns Styx/Eidos detections into PhotonVision's result types, with the same formulas as {@code
+ * TrackedTarget} (AprilTag path) and {@code TargetCalculations}, but without OpenCV.
  *
  * <p>The centre used for yaw and pitch is undistorted by Eidos (PhotonVision does the same for
  * calibrated cameras); the area comes from the distorted corners.
@@ -47,9 +47,9 @@ public final class StyxTargetMath {
      *
      * <p>Eidos's camera frame is optical (EDN) and its tag frame is the AprilTag library's (x right,
      * y down, z into the tag), so the pose is what WPILib's AprilTagPoseEstimator returns for the
-     * same corners. It goes through the same two steps as PhotonVision's AprilTag pipeline
-     * ({@code TrackedTarget}, then {@code AprilTagPipeline}): the tag's z is turned to point out of
-     * the tag, then EDN becomes NWU.
+     * same corners. It goes through the same two steps as PhotonVision's AprilTag pipeline ({@code
+     * TrackedTarget}, then {@code AprilTagPipeline}): the tag's z is turned to point out of the tag,
+     * then EDN becomes NWU.
      */
     public static Transform3d opticalPoseToPhoton(double[] pose) {
         if (!StyxResult.hasPose(pose)) return new Transform3d();
@@ -57,7 +57,8 @@ public final class StyxTargetMath {
                 new Transform3d(
                         new Translation3d(pose[0], pose[1], pose[2]),
                         new Rotation3d(new Quaternion(pose[3], pose[4], pose[5], pose[6])));
-        return MathUtils.convertOpenCVtoPhotonTransform(MathUtils.convertApriltagtoOpenCV(cameraToTarget));
+        return MathUtils.convertOpenCVtoPhotonTransform(
+                MathUtils.convertApriltagtoOpenCV(cameraToTarget));
     }
 
     /**
@@ -91,8 +92,10 @@ public final class StyxTargetMath {
     public static PhotonTrackedTarget toPhotonTarget(Target t, Intrinsics k, boolean withPose) {
         double[] c = t.corners();
         // The undistorted centre from Eidos when it has one; else the mean of the corners.
-        double centerX = Double.isFinite(t.center()[0]) ? t.center()[0] : (c[0] + c[2] + c[4] + c[6]) / 4.0;
-        double centerY = Double.isFinite(t.center()[1]) ? t.center()[1] : (c[1] + c[3] + c[5] + c[7]) / 4.0;
+        double centerX =
+                Double.isFinite(t.center()[0]) ? t.center()[0] : (c[0] + c[2] + c[4] + c[6]) / 4.0;
+        double centerY =
+                Double.isFinite(t.center()[1]) ? t.center()[1] : (c[1] + c[3] + c[5] + c[7]) / 4.0;
         double yaw = Math.atan((centerX - k.cx()) / k.fx());
         double pitch = Math.atan((k.cy() - centerY) / (k.fy() / Math.cos(yaw)));
 
@@ -106,7 +109,8 @@ public final class StyxTargetMath {
         double area = Math.abs(area2) / 2.0 / k.imageArea() * 100.0;
 
         Transform3d best = withPose ? opticalPoseToPhoton(t.best()) : new Transform3d();
-        Transform3d alt = withPose && t.alt() != null ? opticalPoseToPhoton(t.alt()) : new Transform3d();
+        Transform3d alt =
+                withPose && t.alt() != null ? opticalPoseToPhoton(t.alt()) : new Transform3d();
         return new PhotonTrackedTarget(
                 Math.toDegrees(yaw),
                 Math.toDegrees(pitch),

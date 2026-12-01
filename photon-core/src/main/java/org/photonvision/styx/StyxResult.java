@@ -44,6 +44,7 @@ public record StyxResult(
 
     /** What made the picture: the record's {@code madeBy} code (pack.rs MADE_*). */
     public static final int MADE_UNKNOWN = 0;
+
     public static final int MADE_CAMERA = 1;
     public static final int MADE_PISP = 2;
     public static final int MADE_SOFT = 3;

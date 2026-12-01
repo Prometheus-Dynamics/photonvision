@@ -91,11 +91,11 @@ public class SystemMonitorRaspberryPi extends SystemMonitor {
 
     /**
      * The throttle state from the kernel: the firmware's bits when {@code throttled} is readable.
-     * Otherwise what the kernel can tell, each named when it was checked: under-voltage from
-     * {@code underVoltage} ("LOW VOLTAGE"), the thermal zone at or above its lowest passive or hot
-     * trip point ("HIGH TEMP"), and the CPU's frequency capped below its hardware maximum
-     * ("Frequency capped"). "None (checked: ...)" when none is set; {@link #NOT_AVAILABLE} when
-     * nothing could be checked.
+     * Otherwise what the kernel can tell, each named when it was checked: under-voltage from {@code
+     * underVoltage} ("LOW VOLTAGE"), the thermal zone at or above its lowest passive or hot trip
+     * point ("HIGH TEMP"), and the CPU's frequency capped below its hardware maximum ("Frequency
+     * capped"). "None (checked: ...)" when none is set; {@link #NOT_AVAILABLE} when nothing could be
+     * checked.
      */
     static String throttleFromKernel(
             Path throttled, Path underVoltage, Path thermalZone, Path cpufreq) {
@@ -162,8 +162,8 @@ public class SystemMonitorRaspberryPi extends SystemMonitor {
 
     /**
      * The firmware driver's {@code get_throttled}: under {@code platform}, in a device directory
-     * whose name has "firmware" in it, at the top or one level down ({@code soc/soc:firmware} on a
-     * Pi 4, {@code axi/axi:firmware} or similar elsewhere). Null if none.
+     * whose name has "firmware" in it, at the top or one level down ({@code soc/soc:firmware} on a Pi
+     * 4, {@code axi/axi:firmware} or similar elsewhere). Null if none.
      */
     static Path findThrottled(Path platform) {
         try (var top = Files.newDirectoryStream(platform)) {

@@ -33,6 +33,7 @@ public class CVPipelineResult implements Releasable {
     public final double processingNanos;
     public final double fps;
     public final List<TrackedTarget> targets;
+
     /**
      * Targets of the Styx backend (no OpenCV contours). When set, these are what gets published and
      * {@link #targets} is empty.
@@ -41,6 +42,7 @@ public class CVPipelineResult implements Releasable {
 
     /** The Styx/Eidos result behind {@link #photonTargets} (timings for the UI), or null. */
     public org.photonvision.styx.StyxResult styxResult = null;
+
     public final Frame inputAndOutputFrame;
     public Optional<MultiTargetPNPResult> multiTagResult;
     public final List<String> objectDetectionClassNames;

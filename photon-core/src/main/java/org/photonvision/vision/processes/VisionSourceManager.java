@@ -18,6 +18,7 @@
 package org.photonvision.vision.processes;
 
 import io.avaje.jsonb.Json;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -42,15 +43,14 @@ import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
 import org.photonvision.common.util.TimedTaskManager;
 import org.photonvision.raspi.LibCameraJNI;
+import org.photonvision.styx.StyxBackend;
+import org.photonvision.styx.StyxJNI;
 import org.photonvision.vision.camera.CameraType;
 import org.photonvision.vision.camera.FileVisionSource;
 import org.photonvision.vision.camera.PVCameraInfo;
 import org.photonvision.vision.camera.USBCameras.USBCameraSource;
 import org.photonvision.vision.camera.csi.LibcameraGpuSource;
 import org.photonvision.vision.camera.csi.StyxCameraSource;
-import org.photonvision.styx.StyxBackend;
-import org.photonvision.styx.StyxJNI;
-import java.io.IOException;
 import org.wpilib.vision.camera.UsbCamera;
 
 /**

@@ -75,8 +75,8 @@ public class NetworkUtils {
     private static final boolean NMCLI = Platform.isLinux() && onPath("nmcli");
 
     /**
-     * Whether nmcli is installed. Without it PhotonVision does not manage the network (an image
-     * with no NetworkManager leaves the network to the image).
+     * Whether nmcli is installed. Without it PhotonVision does not manage the network (an image with
+     * no NetworkManager leaves the network to the image).
      */
     public static boolean nmcliIsInstalled() {
         return NMCLI;
@@ -284,7 +284,8 @@ public class NetworkUtils {
         try {
             String configured = "";
             try {
-                configured = ConfigProvider.getInstance().getConfig().getNetworkConfig().networkManagerIface;
+                configured =
+                        ConfigProvider.getInstance().getConfig().getNetworkConfig().networkManagerIface;
             } catch (Exception e) {
                 // No config yet: no configured interface.
             }
@@ -298,7 +299,8 @@ public class NetworkUtils {
                     // An interface that went away while listed.
                 }
             }
-            return chooseMacAddress(configured, defaultRouteInterface(Path.of("/proc/net/route")), ifaces);
+            return chooseMacAddress(
+                    configured, defaultRouteInterface(Path.of("/proc/net/route")), ifaces);
         } catch (Exception e) {
             logger.debug("No MAC address: " + e);
             return "";
@@ -306,9 +308,9 @@ public class NetworkUtils {
     }
 
     /**
-     * The MAC address of {@code configured} if it has one, else of {@code defaultRoute}'s
-     * interface, else of the first interface that is up, not loopback and has one, formatted as
-     * {@code AA-BB-CC-DD-EE-FF}. Empty when none has one.
+     * The MAC address of {@code configured} if it has one, else of {@code defaultRoute}'s interface,
+     * else of the first interface that is up, not loopback and has one, formatted as {@code
+     * AA-BB-CC-DD-EE-FF}. Empty when none has one.
      */
     static String chooseMacAddress(String configured, String defaultRoute, List<Iface> ifaces) {
         for (String wanted : new String[] {configured, defaultRoute}) {
@@ -363,8 +365,8 @@ public class NetworkUtils {
     }
 
     /**
-     * The interface of the default route with the lowest metric in {@code route} (the kernel's
-     * {@code /proc/net/route}), or empty.
+     * The interface of the default route with the lowest metric in {@code route} (the kernel's {@code
+     * /proc/net/route}), or empty.
      */
     static String defaultRouteInterface(Path route) {
         String best = "";

@@ -28,8 +28,8 @@ import org.photonvision.common.logging.Logger;
 
 /**
  * MJPEG stream for the Styx backend, on the same ports and path (/stream.mjpg) as cscore's
- * MjpegServer. One thread takes JPEGs from the camera session; each client gets the HTTP headers
- * at once (flushed, so a browser or curl sees the stream open) and then the latest frame as it
+ * MjpegServer. One thread takes JPEGs from the camera session; each client gets the HTTP headers at
+ * once (flushed, so a browser or curl sees the stream open) and then the latest frame as it
  * arrives. Raw sockets, not com.sun.net.httpserver: that one does not send the headers until the
  * first body bytes, which left clients waiting on a stream that had no frames yet.
  */
@@ -38,7 +38,9 @@ public final class StyxMjpegServer implements AutoCloseable {
     private static final String BOUNDARY = "photonstyxframe";
     private static final String HEADERS =
             "HTTP/1.1 200 OK\r\n"
-                    + "Content-Type: multipart/x-mixed-replace; boundary=" + BOUNDARY + "\r\n"
+                    + "Content-Type: multipart/x-mixed-replace; boundary="
+                    + BOUNDARY
+                    + "\r\n"
                     + "Cache-Control: no-cache\r\n"
                     // The UI loads streams with crossorigin="anonymous" (from port 5800),
                     // so the browser needs CORS, as cscore's MJPEG server sends.
@@ -124,7 +126,8 @@ public final class StyxMjpegServer implements AutoCloseable {
             client.setSoTimeout(5000);
             // Read and ignore the request up to its blank line.
             BufferedReader in =
-                    new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII));
+                    new BufferedReader(
+                            new InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII));
             String line;
             do {
                 line = in.readLine();
@@ -143,8 +146,13 @@ public final class StyxMjpegServer implements AutoCloseable {
                     seen = sequence;
                     jpeg = latest;
                 }
-                out.write(("--" + BOUNDARY + "\r\nContent-Type: image/jpeg\r\nContent-Length: " + jpeg.length + "\r\n\r\n")
-                        .getBytes(StandardCharsets.US_ASCII));
+                out.write(
+                        ("--"
+                                        + BOUNDARY
+                                        + "\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                        + jpeg.length
+                                        + "\r\n\r\n")
+                                .getBytes(StandardCharsets.US_ASCII));
                 out.write(jpeg);
                 out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
                 out.flush();

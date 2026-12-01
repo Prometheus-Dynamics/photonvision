@@ -28,37 +28,50 @@ import org.photonvision.styx.StyxCameras;
 import org.photonvision.styx.StyxJNI;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.calibration.JsonMatOfDouble;
-import org.photonvision.vision.frame.FrameStaticProperties;
 import org.photonvision.vision.camera.csi.LibcameraGpuSource.FPSRatedVideoMode;
+import org.photonvision.vision.frame.FrameStaticProperties;
 import org.photonvision.vision.processes.VisionSourceSettables;
 import org.wpilib.util.PixelFormat;
 import org.wpilib.vision.camera.VideoMode;
 
 /**
- * Settings of a CSI camera on the Styx backend. A video mode is a Styx capture at an exact size
- * and rate, so changing it reopens the camera session. Controls map to Styx's standard controls.
+ * Settings of a CSI camera on the Styx backend. A video mode is a Styx capture at an exact size and
+ * rate, so changing it reopens the camera session. Controls map to Styx's standard controls.
  */
 public class StyxSettables extends VisionSourceSettables {
     private static final Logger logger = new Logger(StyxSettables.class, LogGroup.Camera);
 
     /**
-     * The Raze OV9782 modes (grey, the sensor's 3A-processed luma), opened at exactly this rate:
-     * the sensor's three native modes (Styx's ov9782.toml: the full array, its top 720 lines, and
-     * the array subsampled 2x2), up to 120.6, 144.2 and 259.8 fps (exact rates).
-     * The Raze image drives the sensor through Styx's sensor bridge, which sets the sensor's
-     * timing itself; exact rates and 640x400 were only unreliable on the kernel-driven sensor
-     * (ov9282 driver), which the image no longer binds.
+     * The Raze OV9782 modes (grey, the sensor's 3A-processed luma), opened at exactly this rate: the
+     * sensor's three native modes (Styx's ov9782.toml: the full array, its top 720 lines, and the
+     * array subsampled 2x2), up to 120.6, 144.2 and 259.8 fps (exact rates). The Raze image drives
+     * the sensor through Styx's sensor bridge, which sets the sensor's timing itself; exact rates and
+     * 640x400 were only unreliable on the kernel-driven sensor (ov9282 driver), which the image no
+     * longer binds.
      */
     private static final int[][] MODES = {
-        {1280, 800, 30}, {1280, 800, 60}, {1280, 800, 120},
-        {1280, 720, 30}, {1280, 720, 60}, {1280, 720, 120}, {1280, 720, 144},
-        {640, 400, 30}, {640, 400, 60}, {640, 400, 120}, {640, 400, 240},
+        {1280, 800, 30},
+        {1280, 800, 60},
+        {1280, 800, 120},
+        {1280, 720, 30},
+        {1280, 720, 60},
+        {1280, 720, 120},
+        {1280, 720, 144},
+        {640, 400, 30},
+        {640, 400, 60},
+        {640, 400, 120},
+        {640, 400, 240},
         // The centred 1280x480 window (Styx's ov9282 module): full pixel pitch, 480 of the 800 rows,
         // so readout is about 40% shorter. Calibrations of the full field apply, shifted by the window.
-        {1280, 480, 30}, {1280, 480, 60}, {1280, 480, 120}, {1280, 480, 200},
+        {1280, 480, 30},
+        {1280, 480, 60},
+        {1280, 480, 120},
+        {1280, 480, 200},
     };
 
-    /** The opened mode's window in the full field ({x, y, width, height}); empty for the full field. */
+    /**
+     * The opened mode's window in the full field ({x, y, width, height}); empty for the full field.
+     */
     private int[] crop = new int[0];
 
     private FPSRatedVideoMode currentVideoMode;
@@ -117,8 +130,7 @@ public class StyxSettables extends VisionSourceSettables {
             close();
             String styxName = StyxCameras.resolve(getConfiguration().matchedCameraInfo.path());
             if (styxName == null) {
-                logger.error(
-                        "No Styx camera matches " + getConfiguration().matchedCameraInfo.path());
+                logger.error("No Styx camera matches " + getConfiguration().matchedCameraInfo.path());
                 handle = 0;
                 currentVideoMode = mode;
                 return;
@@ -175,8 +187,7 @@ public class StyxSettables extends VisionSourceSettables {
                                 c ->
                                         c.resolution.width >= x + mode.width
                                                 && c.resolution.height >= y + mode.height
-                                                && (c.resolution.width > mode.width
-                                                        || c.resolution.height > mode.height))
+                                                && (c.resolution.width > mode.width || c.resolution.height > mode.height))
                         .findFirst()
                         .orElse(null);
         if (full == null) return;
@@ -259,7 +270,8 @@ public class StyxSettables extends VisionSourceSettables {
     public void setGain(int gain) {
         lastGain = gain;
         // The UI's 0-100 maps to a total gain of 1 to 10, as on the libcamera path.
-        setControl(StyxJNI.CONTROL_GAIN, Math.clamp(MathUtils.map(gain, 0.0, 100.0, 1.0, 10.0), 1.0, 10.0));
+        setControl(
+                StyxJNI.CONTROL_GAIN, Math.clamp(MathUtils.map(gain, 0.0, 100.0, 1.0, 10.0), 1.0, 10.0));
     }
 
     @Override
@@ -275,18 +287,20 @@ public class StyxSettables extends VisionSourceSettables {
     }
 
     /**
-     * The service's refusal of each control it did not accept, by the UI's name. A control is
-     * shown as managed by the service only while its last write was refused; an accepted write
-     * clears it.
+     * The service's refusal of each control it did not accept, by the UI's name. A control is shown
+     * as managed by the service only while its last write was refused; an accepted write clears it.
      */
-    private final java.util.Map<String, String> serviceRefusals = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, String> serviceRefusals =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override
     public java.util.Map<String, String> serviceManagedControls() {
         return java.util.Map.copyOf(serviceRefusals);
     }
 
-    /** The UI name of a 3A control kind, or {@code null} for a control the service does not manage. */
+    /**
+     * The UI name of a 3A control kind, or {@code null} for a control the service does not manage.
+     */
     private static String serviceManagedName(int kind) {
         return switch (kind) {
             case StyxJNI.CONTROL_AE -> "autoExposure";
@@ -311,7 +325,8 @@ public class StyxSettables extends VisionSourceSettables {
                     serviceRefusals.put(managed, "Managed by the camera service: " + e.getMessage());
                 }
                 // The 3A controls (AE, EV, AWB, red and blue gain) belong to the Styx service's 3A loop:
-                // the service refuses them, with its reason, when its loop is off. Say so, not just "failed".
+                // the service refuses them, with its reason, when its loop is off. Say so, not just
+                // "failed".
                 logger.warn(
                         "Styx control "
                                 + kind

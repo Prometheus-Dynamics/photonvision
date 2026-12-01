@@ -81,10 +81,10 @@ public class UIPhotonConfiguration {
     }
 
     /**
-     * The Platform line the UI shows: the OS the image says it is ({@code PRETTY_NAME} in
-     * os-release) with the platform's architecture, else the platform's own name. Only the label:
-     * {@link Platform} itself still decides behaviour (it calls a Raspberry Pi kernel "Raspbian"
-     * whatever image runs on it).
+     * The Platform line the UI shows: the OS the image says it is ({@code PRETTY_NAME} in os-release)
+     * with the platform's architecture, else the platform's own name. Only the label: {@link
+     * Platform} itself still decides behaviour (it calls a Raspberry Pi kernel "Raspbian" whatever
+     * image runs on it).
      */
     static String platformLabel(Path osRelease) {
         try {

@@ -111,8 +111,16 @@ public class UIDataPublisher implements CVPipelineResultConsumer {
     }
 
     private static final String[] STAGE_NAMES = {
-        "sensor", "dequeued", "ispDone", "queued", "taken", "detectStart", "detectEnd", "packed",
-        "javaReceived", "published"
+        "sensor",
+        "dequeued",
+        "ispDone",
+        "queued",
+        "taken",
+        "detectStart",
+        "detectEnd",
+        "packed",
+        "javaReceived",
+        "published"
     };
 
     /** Each known stage of a Styx frame, in ms after the sensor's start of frame. */

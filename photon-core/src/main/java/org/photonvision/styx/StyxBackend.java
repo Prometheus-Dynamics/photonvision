@@ -18,8 +18,8 @@ package org.photonvision.styx;
 
 /**
  * Whether this process runs the experimental Styx backend (Styx capture, Eidos AprilTags, no
- * libcamera). Selected with {@code -Dphotonvision.backend=styx} or the environment variable
- * {@code PHOTONVISION_BACKEND=styx}. The normal build leaves it off.
+ * libcamera). Selected with {@code -Dphotonvision.backend=styx} or the environment variable {@code
+ * PHOTONVISION_BACKEND=styx}. The normal build leaves it off.
  */
 public final class StyxBackend {
     private StyxBackend() {}
@@ -39,8 +39,8 @@ public final class StyxBackend {
     }
 
     /**
-     * What is doing the image work, from what made the newest frame: the PiSP back end, the soft
-     * ISP on the CPU, or the camera itself. Shown on the General page.
+     * What is doing the image work, from what made the newest frame: the PiSP back end, the soft ISP
+     * on the CPU, or the camera itself. Shown on the General page.
      */
     public static String processingLabel() {
         return switch (lastMadeBy) {

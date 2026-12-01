@@ -33,7 +33,8 @@ class StyxCamerasTest {
 
     @Test
     void libcameraPathMatchesTheSameSensorByAddress() {
-        assertEquals(STYX, StyxCameras.resolve(LIBCAMERA, List.of("imx219 (kernel driver i2c 10-0010)", STYX)));
+        assertEquals(
+                STYX, StyxCameras.resolve(LIBCAMERA, List.of("imx219 (kernel driver i2c 10-0010)", STYX)));
     }
 
     @Test

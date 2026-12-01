@@ -32,11 +32,13 @@ public class StyxCameraSource extends VisionSource {
     public StyxCameraSource(CameraConfiguration configuration) {
         super(configuration);
         if (configuration.matchedCameraInfo.type() != CameraType.ZeroCopyPicam) {
-            throw new IllegalArgumentException("StyxCameraSource only accepts CSI (ZeroCopyPicam) cameras");
+            throw new IllegalArgumentException(
+                    "StyxCameraSource only accepts CSI (ZeroCopyPicam) cameras");
         }
         // The same quirks as a libcamera CSI camera (LibcameraGpuSource): a fresh configuration
         // (a camera assigned from the UI) has none, and VisionModule reads them.
-        if (configuration.cameraQuirks == null) configuration.cameraQuirks = QuirkyCamera.ZeroCopyPiCamera;
+        if (configuration.cameraQuirks == null)
+            configuration.cameraQuirks = QuirkyCamera.ZeroCopyPiCamera;
         settables = new StyxSettables(configuration);
         frameProvider = new StyxFrameProvider(settables);
     }

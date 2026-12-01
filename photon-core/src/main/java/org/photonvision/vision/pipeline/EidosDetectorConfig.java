@@ -40,8 +40,10 @@ final class EidosDetectorConfig {
         StringBuilder sb = new StringBuilder(512);
         sb.append('{');
         sb.append("\"family\":\"")
-                .append(settings.tagFamily == org.photonvision.vision.apriltag.AprilTagFamily.kTag16h5
-                        ? "tag16h5" : "tag36h11")
+                .append(
+                        settings.tagFamily == org.photonvision.vision.apriltag.AprilTagFamily.kTag16h5
+                                ? "tag16h5"
+                                : "tag36h11")
                 .append('"');
         sb.append(",\"tagSizeM\":").append(num(tagSizeMeters(settings)));
         sb.append(",\"multiTag\":").append(settings.doMultiTarget && settings.solvePNPEnabled);
@@ -83,14 +85,22 @@ final class EidosDetectorConfig {
                     if (pose == null) continue;
                     if (!first) sb.append(',');
                     first = false;
-                    sb.append("{\"id\":").append(tag.getID())
-                            .append(",\"x\":").append(num(pose.getX()))
-                            .append(",\"y\":").append(num(pose.getY()))
-                            .append(",\"z\":").append(num(pose.getZ()))
-                            .append(",\"qw\":").append(num(pose.getRotation().getQuaternion().getW()))
-                            .append(",\"qx\":").append(num(pose.getRotation().getQuaternion().getX()))
-                            .append(",\"qy\":").append(num(pose.getRotation().getQuaternion().getY()))
-                            .append(",\"qz\":").append(num(pose.getRotation().getQuaternion().getZ()))
+                    sb.append("{\"id\":")
+                            .append(tag.getID())
+                            .append(",\"x\":")
+                            .append(num(pose.getX()))
+                            .append(",\"y\":")
+                            .append(num(pose.getY()))
+                            .append(",\"z\":")
+                            .append(num(pose.getZ()))
+                            .append(",\"qw\":")
+                            .append(num(pose.getRotation().getQuaternion().getW()))
+                            .append(",\"qx\":")
+                            .append(num(pose.getRotation().getQuaternion().getX()))
+                            .append(",\"qy\":")
+                            .append(num(pose.getRotation().getQuaternion().getY()))
+                            .append(",\"qz\":")
+                            .append(num(pose.getRotation().getQuaternion().getZ()))
                             .append('}');
                 }
             }

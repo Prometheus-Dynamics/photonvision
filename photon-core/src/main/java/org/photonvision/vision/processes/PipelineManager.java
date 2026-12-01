@@ -276,8 +276,7 @@ public class PipelineManager implements AutoCloseable {
             case EidosAprilTag -> {
                 logger.debug("Creating Eidos AprilTag pipeline");
                 currentUserPipeline =
-                        new EidosAprilTagPipeline(
-                                (EidosAprilTagPipelineSettings) desiredPipelineSettings);
+                        new EidosAprilTagPipeline((EidosAprilTagPipelineSettings) desiredPipelineSettings);
             }
             case Calib3d, DriverMode, FocusCamera -> {}
         }

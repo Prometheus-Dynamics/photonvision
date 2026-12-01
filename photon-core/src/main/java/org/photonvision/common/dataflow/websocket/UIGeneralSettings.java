@@ -55,11 +55,12 @@ public class UIGeneralSettings {
     public String gpuAcceleration;
 
     /**
-     * What processes the image when it is not the libcamera GPU path ({@link #gpuAcceleration},
-     * which the UI also reads as "GPU streams on"): with the Styx backend, the ISP that made the
-     * frames. Empty when nothing else is known.
+     * What processes the image when it is not the libcamera GPU path ({@link #gpuAcceleration}, which
+     * the UI also reads as "GPU streams on"): with the Styx backend, the ISP that made the frames.
+     * Empty when nothing else is known.
      */
     public String acceleration;
+
     public boolean mrCalWorking;
     public NeuralNetworkModelsSettings.ModelProperties[] availableModels;
     public List<String> supportedBackends;

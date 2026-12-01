@@ -39,12 +39,14 @@ import org.photonvision.vision.pipeline.result.CVPipelineResult;
  */
 public class EidosAprilTagPipeline
         extends CVPipeline<CVPipelineResult, EidosAprilTagPipelineSettings> {
-    private static final Logger logger = new Logger(EidosAprilTagPipeline.class, LogGroup.VisionModule);
+    private static final Logger logger =
+            new Logger(EidosAprilTagPipeline.class, LogGroup.VisionModule);
     private static final FrameThresholdType PROCESSING_TYPE = FrameThresholdType.NONE;
     private static final int MAX_TARGETS = 64;
 
     /** The last configuration sent to the native session, so it is sent only on change. */
     private String sentConfig = null;
+
     private long sentHandle = 0;
 
     private final CalculateFPSPipe calculateFPSPipe = new CalculateFPSPipe();
@@ -124,7 +126,6 @@ public class EidosAprilTagPipeline
         // Without calibration: PhotonVision's default 70-degree-wide guess is not used; a 60-degree
         // horizontal field of view with the centre of the image.
         double fx = width / (2 * Math.tan(Math.toRadians(30)));
-        return new StyxTargetMath.Intrinsics(
-                fx, fx, props.centerX, props.centerY, width * height);
+        return new StyxTargetMath.Intrinsics(fx, fx, props.centerX, props.centerY, width * height);
     }
 }

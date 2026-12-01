@@ -28,8 +28,10 @@ public class EidosAprilTagPipelineSettings extends AdvancedPipelineSettings {
     public int hammingDist = 0;
     public boolean doMultiTarget = false;
     public boolean doSingleTargetAlways = false;
+
     /** Full-frame search at least every this many frames (Eidos tracking). */
     public int fullSearchEvery = 8;
+
     /** Encode the processed stream (grey frame with the detected tags outlined). */
     public boolean processedStream = false;
 

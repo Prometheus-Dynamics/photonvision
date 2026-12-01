@@ -36,11 +36,28 @@ def photonGit = { List<String> args -> providers.exec { commandLine(['git'] + ar
 def photonVersionFromGit = {
     try {
         String exact = ""
-        try { exact = photonGit(['describe', '--tags', '--match=v*', '--exact-match', 'HEAD']) } catch (Exception ignored) { }
+        try {
+            exact = photonGit([
+                'describe',
+                '--tags',
+                '--match=v*',
+                '--exact-match',
+                'HEAD'
+            ])
+        } catch (Exception ignored) { }
         if (exact) return exact.substring(1)
-        def m = (photonGit(['describe', '--tags', '--match=v*', '--abbrev=0']) =~ /v(\d+\.\d+\.\d+)/)
+        def m = (photonGit([
+            'describe',
+            '--tags',
+            '--match=v*',
+            '--abbrev=0'
+        ]) =~ /v(\d+\.\d+\.\d+)/)
         if (!m.find()) return null
-        return m.group(1) + "-dev." + photonGit(['rev-list', '--count', 'HEAD']) + "+" + photonGit(['rev-parse', '--short=8', 'HEAD'])
+        return m.group(1) + "-dev." + photonGit(['rev-list', '--count', 'HEAD']) + "+" + photonGit([
+            'rev-parse',
+            '--short=8',
+            'HEAD'
+        ])
     } catch (Exception ignored) {
         return null
     }

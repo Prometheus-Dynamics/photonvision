@@ -126,8 +126,7 @@ public class LibcameraGpuSettables extends VisionSourceSettables {
 
         currentVideoMode = (FPSRatedVideoMode) videoModes.get(0);
 
-        if (sensorModel == LibCameraJNI.SensorModel.OV9281
-                || sensorModel.name().equals("OV9782")) {
+        if (sensorModel == LibCameraJNI.SensorModel.OV9281 || sensorModel.name().equals("OV9782")) {
             minExposure = 7;
         } else if (sensorModel == LibCameraJNI.SensorModel.OV5647) {
             minExposure = 560;

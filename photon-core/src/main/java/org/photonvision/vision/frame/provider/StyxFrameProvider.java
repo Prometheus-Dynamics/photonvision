@@ -104,11 +104,7 @@ public class StyxFrameProvider extends FrameProvider {
                         ? now - Math.max(0, StyxJNI.nowBoottimeNanos() - result.captureNanos())
                         : now;
         return new StyxFrame(
-                sequenceID,
-                handle,
-                result,
-                timestamp,
-                settables.getFrameStaticProperties());
+                sequenceID, handle, result, timestamp, settables.getFrameStaticProperties());
     }
 
     @Override

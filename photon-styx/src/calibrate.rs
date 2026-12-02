@@ -8,7 +8,8 @@
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibrationConfig, LensModel, PixelCoordinate,
-    Point2, calibrate_camera,
+    Point2, Point3, Se3Transform, calibrate_camera, project_camera_point, rodrigues_to_matrix,
+    transform_point,
 };
 use eidos_core::FrameLease;
 use eidos_detectors::calibration_target::{
@@ -135,18 +136,41 @@ impl Board {
             Board::Charuco(board) => board.object_point(id),
         }
     }
+
+    /// Number of interior intersections `(inner_cols, inner_rows)` on the board.
+    pub fn inner_size(&self) -> (usize, usize) {
+        match self {
+            Board::Chessboard(board) => (board.inner_cols() as usize, board.inner_rows() as usize),
+            Board::Charuco(board) => (
+                board.squares_x().saturating_sub(1) as usize,
+                board.squares_y().saturating_sub(1) as usize,
+            ),
+        }
+    }
 }
 
-/// The corners of one board in one frame: their ids and their pixels (same order).
+/// The corners (and ChArUco marker quads, if any) of one board in one frame.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BoardDetection {
+    /// Whether this detection meets snapshot acceptance criteria.
+    pub valid: bool,
     pub ids: Vec<u32>,
     pub corners: Vec<PixelCoordinate>,
+    /// Decoded ChArUco ArUco marker quads (`[u0, v0, u1, v1, u2, v2, u3, v3]`), empty for chessboards.
+    pub marker_quads: Vec<[f64; 8]>,
 }
 
-/// Finds the board in a frame, at the frame's full resolution. `Ok(None)` when the board is not
-/// seen: a chessboard needs every inner corner, a ChArUco board at least [`MIN_CHARUCO_CORNERS`].
+/// Finds the board in a frame, at the frame's full resolution.
+///
+/// For snapshots (`detect`), returns `Ok(None)` unless the board meets acceptance criteria (every
+/// inner corner for a chessboard; at least [`MIN_CHARUCO_CORNERS`] for ChArUco). Use
+/// [`detect_preview`] to also receive partial ChArUco marker/corner detections for live overlay.
 pub fn detect(board: &Board, frame: &FrameLease) -> Result<Option<BoardDetection>, String> {
+    Ok(detect_preview(board, frame)?.filter(|d| d.valid))
+}
+
+/// Finds the board (including partial ChArUco marker/corner overlays for live calibration preview).
+pub fn detect_preview(board: &Board, frame: &FrameLease) -> Result<Option<BoardDetection>, String> {
     match board {
         Board::Chessboard(board) => {
             let found = ChessboardDetector::new(*board)
@@ -155,8 +179,10 @@ pub fn detect(board: &Board, frame: &FrameLease) -> Result<Option<BoardDetection
             Ok(found
                 .filter(|d| d.corners.len() == board.corner_count())
                 .map(|d| BoardDetection {
+                    valid: true,
                     ids: (0..d.corners.len() as u32).collect(),
                     corners: d.corners,
+                    marker_quads: Vec::new(),
                 }))
         }
         Board::Charuco(board) => {
@@ -165,10 +191,27 @@ pub fn detect(board: &Board, frame: &FrameLease) -> Result<Option<BoardDetection
                 .detect(frame)
                 .map_err(|e| format!("ChArUco detection failed: {e:?}"))?;
             Ok(found
-                .filter(|d| d.corners.len() >= MIN_CHARUCO_CORNERS)
+                .filter(|d| !d.corners.is_empty() || !d.markers.is_empty())
                 .map(|d| BoardDetection {
+                    valid: d.corners.len() >= MIN_CHARUCO_CORNERS,
                     ids: d.corners.iter().map(|c| c.id).collect(),
                     corners: d.corners.iter().map(|c| c.position).collect(),
+                    marker_quads: d
+                        .markers
+                        .iter()
+                        .map(|m| {
+                            [
+                                m.corners[0].u,
+                                m.corners[0].v,
+                                m.corners[1].u,
+                                m.corners[1].v,
+                                m.corners[2].u,
+                                m.corners[2].v,
+                                m.corners[3].u,
+                                m.corners[3].v,
+                            ]
+                        })
+                        .collect(),
                 }))
         }
     }
@@ -196,11 +239,18 @@ pub struct Solve {
     /// RMS over every corner of every view, pixels.
     pub rms: f64,
     pub converged: bool,
+    /// Per-view camera-from-board pose `[rx, ry, rz, tx, ty, tz]` (OpenCV Rodrigues + translation in metres).
+    pub poses: Vec<[f64; 6]>,
+    /// Per-view per-corner 3D object points `[x, y, 0.0]` in metres (same corner order as input).
+    pub object_points: Vec<Vec<[f64; 3]>>,
+    /// Per-view per-corner reprojection errors `[measured_u - projected_u, measured_v - projected_v]` in pixels.
+    pub reprojection_errors: Vec<Vec<[f64; 2]>>,
 }
 
 /// Solve the camera from the views of `board` (corner ids map to board points).
 pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, String> {
     let mut calibration_views = Vec::with_capacity(views.len());
+    let mut object_points = Vec::with_capacity(views.len());
     for (index, view) in views.iter().enumerate() {
         if view.ids.len() != view.corners.len() {
             return Err(format!(
@@ -210,10 +260,12 @@ pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, St
             ));
         }
         let mut points = Vec::with_capacity(view.ids.len());
+        let mut view_obj = Vec::with_capacity(view.ids.len());
         for (&id, &pixel) in view.ids.iter().zip(&view.corners) {
             let object = board
                 .object_point(id)
                 .ok_or_else(|| format!("view {index}: corner id {id} is not on the board"))?;
+            view_obj.push([object.x, object.y, 0.0]);
             points.push(CalibrationPointPair {
                 object,
                 image: Point2 {
@@ -222,6 +274,7 @@ pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, St
                 },
             });
         }
+        object_points.push(view_obj);
         calibration_views.push(CalibrationView::new(points));
     }
     let fit = calibrate_camera(
@@ -232,6 +285,46 @@ pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, St
         },
     )
     .map_err(|e| format!("calibration failed: {e:?}"))?;
+
+    let mut poses = Vec::with_capacity(fit.poses.len());
+    let mut reprojection_errors = Vec::with_capacity(views.len());
+    for (view_idx, (view, obj_pts)) in views.iter().zip(&object_points).enumerate() {
+        let pose = fit
+            .poses
+            .get(view_idx)
+            .ok_or_else(|| format!("calibration returned no pose for view {view_idx}"))?;
+        poses.push([
+            pose.rotation.x,
+            pose.rotation.y,
+            pose.rotation.z,
+            pose.translation.x,
+            pose.translation.y,
+            pose.translation.z,
+        ]);
+        let se3 = Se3Transform {
+            rotation: rodrigues_to_matrix(pose.rotation),
+            translation: pose.translation,
+        };
+        let mut view_errs = Vec::with_capacity(view.corners.len());
+        for (&obj, &pixel) in obj_pts.iter().zip(&view.corners) {
+            let cam_pt = transform_point(
+                &se3,
+                Point3 {
+                    x: obj[0],
+                    y: obj[1],
+                    z: obj[2],
+                },
+            );
+            let err = match project_camera_point(cam_pt, fit.calibration) {
+                Some(proj) if proj.u.is_finite() && proj.v.is_finite() => {
+                    [pixel.u - proj.u, pixel.v - proj.v]
+                }
+                _ => [0.0, 0.0],
+            };
+            view_errs.push(err);
+        }
+        reprojection_errors.push(view_errs);
+    }
 
     let d = fit.calibration.distortion;
     let distortion = match lens {
@@ -249,6 +342,9 @@ pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, St
         view_rms: fit.view_rms,
         rms: fit.rms,
         converged: fit.converged,
+        poses,
+        object_points,
+        reprojection_errors,
     })
 }
 

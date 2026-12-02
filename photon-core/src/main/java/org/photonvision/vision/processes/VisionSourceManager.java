@@ -17,11 +17,16 @@
 
 package org.photonvision.vision.processes;
 
+import io.avaje.json.JsonException;
 import io.avaje.jsonb.Json;
+import io.avaje.jsonb.Jsonb;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -47,6 +52,7 @@ import org.photonvision.common.util.TimedTaskManager;
 import org.photonvision.raspi.LibCameraJNI;
 import org.photonvision.styx.StyxBackend;
 import org.photonvision.styx.StyxJNI;
+import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.camera.CameraType;
 import org.photonvision.vision.camera.FileVisionSource;
 import org.photonvision.vision.camera.PVCameraInfo;
@@ -70,6 +76,20 @@ public class VisionSourceManager implements AutoCloseable {
     private static final Logger logger = new Logger(VisionSourceManager.class, LogGroup.Camera);
 
     private static final List<String> deviceBlacklist = List.of("bcm2835-isp");
+
+    /** Fallback directory where a read-only OS image ships factory camera calibration JSON files. */
+    static final Path OS_IMAGE_DEFAULT_CALIBRATIONS_DIR =
+            Path.of("/opt/photonvision/photonvision_config/default_calibrations");
+
+    private final Path osImageDefaultCalibrationsDir;
+
+    protected VisionSourceManager() {
+        this(OS_IMAGE_DEFAULT_CALIBRATIONS_DIR);
+    }
+
+    VisionSourceManager(Path osImageDefaultCalibrationsDir) {
+        this.osImageDefaultCalibrationsDir = osImageDefaultCalibrationsDir;
+    }
 
     private static class SingletonHolder {
         private static final VisionSourceManager INSTANCE = new VisionSourceManager();
@@ -288,7 +308,11 @@ public class VisionSourceManager implements AutoCloseable {
             return false;
         }
 
-        var source = loadVisionSourceFromCamConfig(new CameraConfiguration(cameraInfo));
+        var newConfig = new CameraConfiguration(cameraInfo);
+        for (var cal : loadDefaultCalibrations(cameraInfo)) {
+            newConfig.addCalibration(cal);
+        }
+        var source = loadVisionSourceFromCamConfig(newConfig);
         vmm.addSource(source);
 
         // We have a new camera! Tell the world about it
@@ -602,6 +626,84 @@ public class VisionSourceManager implements AutoCloseable {
         }
 
         return source;
+    }
+
+    /**
+     * Sanitizes a camera {@code uniquePath} into a single directory name under
+     * {@code default_calibrations/}: characters outside {@code [A-Za-z0-9._-]} become {@code _} (so
+     * {@code "lemnos:cam0-sensor"} maps to {@code "lemnos_cam0-sensor"}).
+     */
+    static String sanitizeCameraCalibrationDirName(String uniquePath) {
+        if (uniquePath == null || uniquePath.isEmpty()) {
+            return "";
+        }
+        String sanitized = uniquePath.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (sanitized.equals(".") || sanitized.equals("..") || sanitized.contains("..")) {
+            return "";
+        }
+        return sanitized;
+    }
+
+    /**
+     * Loads any factory camera calibration JSON files shipped in the read-only OS image under
+     * {@code <default_calibrations>/<sanitized-uniquePath>/*.json}. Used only when initializing a
+     * brand-new {@link CameraConfiguration}, so user calibrations (or deletions) persisted in
+     * {@code photon.sqlite} are never overwritten.
+     */
+    List<CameraCalibrationCoefficients> loadDefaultCalibrations(PVCameraInfo cameraInfo) {
+        if (osImageDefaultCalibrationsDir == null || cameraInfo == null) {
+            return List.of();
+        }
+        String dirName = sanitizeCameraCalibrationDirName(cameraInfo.uniquePath());
+        if (dirName.isEmpty()) {
+            return List.of();
+        }
+        Path camDir = osImageDefaultCalibrationsDir.resolve(dirName);
+        if (!Files.isDirectory(camDir)) {
+            return List.of();
+        }
+
+        List<Path> jsonFiles;
+        try (Stream<Path> entries = Files.list(camDir)) {
+            jsonFiles =
+                    entries
+                            .filter(Files::isRegularFile)
+                            .filter(p -> p.getFileName().toString().endsWith(".json"))
+                            .sorted(Comparator.comparing(p -> p.getFileName().toString()))
+                            .toList();
+        } catch (IOException e) {
+            logger.warn(
+                    "Could not list OS image default calibrations in " + camDir + ": " + e.getMessage());
+            return List.of();
+        }
+
+        List<CameraCalibrationCoefficients> loaded = new ArrayList<>();
+        for (Path jsonFile : jsonFiles) {
+            try {
+                String raw = Files.readString(jsonFile);
+                CameraCalibrationCoefficients cal =
+                        Jsonb.instance().type(CameraCalibrationCoefficients.class).fromJson(raw);
+                if (cal == null
+                        || cal.resolution == null
+                        || cal.cameraIntrinsics == null
+                        || cal.distCoeffs == null) {
+                    logger.warn("Ignoring incomplete OS image calibration file " + jsonFile);
+                    continue;
+                }
+                loaded.add(cal);
+                logger.info(
+                        "Loaded OS image default calibration "
+                                + cal.resolution
+                                + " for "
+                                + cameraInfo.uniquePath()
+                                + " from "
+                                + jsonFile);
+            } catch (IOException | IllegalStateException | JsonException e) {
+                logger.warn(
+                        "Ignoring unreadable OS image calibration file " + jsonFile + ": " + e.getMessage());
+            }
+        }
+        return loaded;
     }
 
     public List<VisionModule> getVisionModules() {

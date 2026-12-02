@@ -187,6 +187,96 @@ pub fn draw(canvas: &mut Canvas, overlays: &[Overlay], scale: f64) {
     }
 }
 
+/// A calibration board overlay (ChArUco markers + detected chessboard/ChArUco inner corners),
+/// in full-frame pixels.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BoardOverlay {
+    /// Whether the detection meets snapshot requirements (enough corners for calibration).
+    pub valid: bool,
+    pub inner_cols: usize,
+    pub inner_rows: usize,
+    pub ids: Vec<i32>,
+    pub corners: Vec<[f64; 2]>,
+    /// Decoded ChArUco ArUco marker quads (`[u0, v0, u1, v1, u2, v2, u3, v3]`), empty for chessboards.
+    pub marker_quads: Vec<[f64; 8]>,
+}
+
+/// Draw `board` (full-frame pixels) on `canvas`, which is the frame scaled by `scale`.
+///
+/// Draws decoded ChArUco marker outlines in blue, connects adjacent inner corners along rows and
+/// columns with a row-rainbow palette (matching OpenCV's `drawChessboardCorners`), draws corner
+/// dots (green when ready for snapshot, orange when partial), and marks corner 0 with a yellow
+/// crosshair.
+pub fn draw_board(canvas: &mut Canvas, board: &BoardOverlay, scale: f64) {
+    if board.corners.is_empty() && board.marker_quads.is_empty() {
+        return;
+    }
+    let thick = if canvas.width >= 960 { 3 } else { 2 };
+    let dot_size = if canvas.width >= 960 { 7 } else { 5 };
+    let dot_half = dot_size / 2;
+
+    // 1. ChArUco ArUco marker outlines in blue.
+    for quad in &board.marker_quads {
+        let scaled = quad.map(|v| v * scale);
+        canvas.polygon(&scaled, thick.min(2), pillar());
+    }
+
+    // 2. Grid lines connecting adjacent inner corners (row-major id = row * inner_cols + col).
+    if board.inner_cols > 0 && board.inner_rows > 0 {
+        let total = board.inner_cols * board.inner_rows;
+        let mut by_id: Vec<Option<(f64, f64)>> = vec![None; total];
+        for (&id, &pt) in board.ids.iter().zip(&board.corners) {
+            if let Ok(idx) = usize::try_from(id)
+                && idx < total
+            {
+                by_id[idx] = Some((pt[0] * scale, pt[1] * scale));
+            }
+        }
+        let row_palette = [
+            Yuv::rgb(255, 64, 64),
+            Yuv::rgb(255, 160, 0),
+            Yuv::rgb(240, 240, 0),
+            Yuv::rgb(0, 230, 80),
+            Yuv::rgb(0, 220, 255),
+            Yuv::rgb(80, 140, 255),
+            Yuv::rgb(200, 90, 255),
+        ];
+        for r in 0..board.inner_rows {
+            let row_color = row_palette[r % row_palette.len()];
+            for c in 0..board.inner_cols {
+                let Some(a) = by_id[r * board.inner_cols + c] else {
+                    continue;
+                };
+                if c + 1 < board.inner_cols
+                    && let Some(b) = by_id[r * board.inner_cols + c + 1]
+                {
+                    canvas.line(a, b, thick.min(2), row_color);
+                }
+                if r + 1 < board.inner_rows
+                    && let Some(b) = by_id[(r + 1) * board.inner_cols + c]
+                {
+                    canvas.line(a, b, 1, row_color);
+                }
+            }
+        }
+    }
+
+    // 3. Corner dots (bright green when snapshot-ready, orange when partial).
+    let corner_color = if board.valid { outline() } else { top_face() };
+    for (&id, &pt) in board.ids.iter().zip(&board.corners) {
+        let (x, y) = (pt[0] * scale, pt[1] * scale);
+        if !(x.is_finite() && y.is_finite()) {
+            continue;
+        }
+        canvas.dot(x.round() as i64 - dot_half, y.round() as i64 - dot_half, dot_size, corner_color);
+        if id == 0 {
+            let cross = f64::from(dot_size as i32) + 3.0;
+            canvas.line((x - cross, y), (x + cross, y), thick.min(2), centre());
+            canvas.line((x, y - cross), (x, y + cross), thick.min(2), centre());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +301,25 @@ mod tests {
         assert_eq!(at(14, 25).0, top_face().0, "far face drawn");
         assert_eq!(at(18, 30), (0, 128, 128), "inside untouched");
         assert!(c.y.iter().any(|&y| y == label().0), "the id is drawn");
+    }
+
+    #[test]
+    fn draws_board_corners_grid_lines_and_markers() {
+        let (w, h) = (128usize, 96usize);
+        let mut c = Canvas::grey(vec![0u8; w * h], w, h, Vec::new(), Vec::new());
+        let board = BoardOverlay {
+            valid: true,
+            inner_cols: 2,
+            inner_rows: 2,
+            ids: vec![0, 1, 2, 3],
+            corners: vec![[20.0, 20.0], [60.0, 20.0], [20.0, 60.0], [60.0, 60.0]],
+            marker_quads: vec![[30.0, 30.0, 50.0, 30.0, 50.0, 50.0, 30.0, 50.0]],
+        };
+        draw_board(&mut c, &board, 1.0);
+        let at = |x: usize, y: usize| (c.y[y * w + x], c.u[(y / 2) * w.div_ceil(2) + x / 2], c.v[(y / 2) * w.div_ceil(2) + x / 2]);
+        assert_eq!(at(20, 20), (centre().0, centre().1, centre().2), "corner 0 gets yellow crosshair");
+        assert_eq!(at(60, 20), (outline().0, outline().1, outline().2), "valid corners get green dots");
+        assert_ne!(at(40, 20), (0, 128, 128), "grid line connects adjacent corners 0 and 1");
+        assert_eq!(at(40, 30), (pillar().0, pillar().1, pillar().2), "marker quad outline is drawn");
     }
 }

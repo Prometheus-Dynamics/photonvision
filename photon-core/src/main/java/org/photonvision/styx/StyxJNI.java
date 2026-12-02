@@ -134,14 +134,29 @@ public final class StyxJNI {
 
     /**
      * Ask for a board detection (a {@link StyxCalibration} board JSON) on the next camera frame; the
-     * result rides in that frame's {@link StyxResult#board()}.
+     * result rides in that frame's {@link StyxResult#board()} and its full-resolution JPEG is held
+     * for {@link #takeBoardSnapshotJpeg}.
      */
     public static native void requestBoard(long handle, String boardJson);
 
     /**
+     * Enable or disable continuous calibration-board preview detection on the processed stream
+     * (drawn as live ChArUco marker outlines and corner grid). Pass {@code null} or empty string to
+     * stop preview detection and clear the overlay.
+     */
+    public static native void setBoardPreview(long handle, String boardJson);
+
+    /**
+     * Take the full-resolution JPEG captured on the most recent accepted board snapshot, or an
+     * empty array when none is available.
+     */
+    public static native byte[] takeBoardSnapshotJpeg(long handle);
+
+    /**
      * Solve the camera from board views: {@code viewSizes[v]} corners of view {@code v}, taken in
      * order from {@code ids} and {@code corners} (u, v pairs). Returns {@code [fx, fy, cx, cy, skew,
-     * rms, distortionCount, converged, distortion..., viewRms...]}; see photon-styx/src/lib.rs.
+     * rms, distortionCount, converged, distortion..., viewRms..., poses (V * 6), objectPoints
+     * (total * 3), reprojectionErrors (total * 2)]}; see photon-styx/src/lib.rs.
      */
     public static native double[] calibrate(
             String boardJson, String lensModel, int[] viewSizes, int[] ids, double[] corners);

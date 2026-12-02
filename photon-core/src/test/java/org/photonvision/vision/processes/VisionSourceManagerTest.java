@@ -23,16 +23,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.avaje.jsonb.Jsonb;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.opencv.core.Size;
 import org.photonvision.common.LoadJNI;
 import org.photonvision.common.configuration.CameraConfiguration;
 import org.photonvision.common.configuration.ConfigProvider;
 import org.photonvision.common.util.TestUtils;
+import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
+import org.photonvision.vision.calibration.CameraLensModel;
+import org.photonvision.vision.calibration.JsonMatOfDouble;
 import org.photonvision.vision.camera.PVCameraInfo;
 import org.wpilib.vision.camera.UsbCameraInfo;
 
@@ -42,6 +49,14 @@ public class VisionSourceManagerTest {
     // when we start testing libcamera stuff we'll need to mock more stuff out
     private static class TestVsm extends VisionSourceManager {
         public List<PVCameraInfo> testCameras = new ArrayList<>();
+
+        TestVsm() {
+            super();
+        }
+
+        TestVsm(Path defaultCalibrationsDir) {
+            super(defaultCalibrationsDir);
+        }
 
         @Override
         protected List<PVCameraInfo> getConnectedCameras() {
@@ -323,6 +338,76 @@ public class VisionSourceManagerTest {
 
             // The mismatch should be cleared
             assertFalse(vsm.getVisionModules().stream().anyMatch(m -> m.mismatch));
+        }
+    }
+
+    @Test
+    public void testSanitizeCameraCalibrationDirName() {
+        assertEquals(
+                "lemnos_cam0-sensor",
+                VisionSourceManager.sanitizeCameraCalibrationDirName("lemnos:cam0-sensor"));
+        assertEquals(
+                "_dev_v4l_by-path_cam0",
+                VisionSourceManager.sanitizeCameraCalibrationDirName("/dev/v4l/by-path/cam0"));
+        assertEquals("", VisionSourceManager.sanitizeCameraCalibrationDirName(""));
+        assertEquals("", VisionSourceManager.sanitizeCameraCalibrationDirName(".."));
+        assertEquals("", VisionSourceManager.sanitizeCameraCalibrationDirName("foo/../bar"));
+    }
+
+    @Test
+    public void testOsImageDefaultCalibrationsLoadedOnlyForNewCamera(@TempDir Path tempDir)
+            throws IOException {
+        var fileCamera =
+                PVCameraInfo.fromFileInfo(
+                        TestUtils.getApriltagImagePath(TestUtils.ApriltagTestImages.kTag1_640_480, false)
+                                .toAbsolutePath()
+                                .toString(),
+                        "kTag1_640_480");
+
+        var camCalDir =
+                tempDir.resolve(
+                        VisionSourceManager.sanitizeCameraCalibrationDirName(fileCamera.uniquePath()));
+        Files.createDirectories(camCalDir);
+
+        var factoryCal =
+                new CameraCalibrationCoefficients(
+                        new Size(1280, 800),
+                        new JsonMatOfDouble(3, 3, new double[] {910.5, 0, 640.0, 0, 911.2, 400.0, 0, 0, 1}),
+                        new JsonMatOfDouble(1, 5, new double[] {0.01, -0.02, 0.0, 0.0, 0.003}),
+                        new double[0],
+                        List.of(),
+                        new Size(8, 8),
+                        0.025,
+                        CameraLensModel.LENSMODEL_OPENCV,
+                        null);
+        Files.writeString(
+                camCalDir.resolve("1280x800.json"),
+                Jsonb.instance().type(CameraCalibrationCoefficients.class).toJson(factoryCal));
+        // A malformed sibling JSON must be ignored rather than blocking camera creation.
+        Files.writeString(camCalDir.resolve("broken.json"), "{not-valid-json");
+
+        // 1. Fresh install / unmatched camera loads the OS image default calibration.
+        try (var freshVsm = new TestVsm(tempDir)) {
+            freshVsm.testCameras = List.of(fileCamera);
+            freshVsm.registerLoadedConfigs(List.of());
+            assertTrue(freshVsm.assignUnmatchedCamera(fileCamera));
+            assertEquals(1, freshVsm.getVisionModules().size());
+
+            var loadedCals = freshVsm.getVisionModules().get(0).getCameraConfiguration().calibrations;
+            assertEquals(1, loadedCals.size());
+            assertEquals(new Size(1280, 800), loadedCals.get(0).resolution);
+            assertEquals(910.5, loadedCals.get(0).cameraIntrinsics.data[0], 1e-6);
+        }
+
+        // 2. Existing saved camera config (even with user-cleared calibrations) is never overwritten.
+        try (var existingVsm = new TestVsm(tempDir)) {
+            existingVsm.testCameras = List.of(fileCamera);
+            var savedConf = new CameraConfiguration(fileCamera);
+            assertEquals(0, savedConf.calibrations.size());
+            existingVsm.registerLoadedConfigs(List.of(savedConf));
+            assertEquals(1, existingVsm.getVisionModules().size());
+            assertEquals(
+                    0, existingVsm.getVisionModules().get(0).getCameraConfiguration().calibrations.size());
         }
     }
 }

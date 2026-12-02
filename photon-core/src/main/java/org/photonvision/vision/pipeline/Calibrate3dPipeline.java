@@ -69,10 +69,12 @@ public class Calibrate3dPipeline
     /// Output of the calibration, getter method is set for this.
     private CVPipeResult<CameraCalibrationCoefficients> calibrationOutput;
 
-    // Styx backend (no Mats): snapshots are corner ids and pixels, found in the camera session and
-    // solved by Eidos. A snapshot is pending from its request until the next camera frame carries it.
+    // Styx backend (no Mats): snapshots are corner ids, pixels, and full-res JPEGs captured in the
+    // camera session and solved by Eidos. Continuous board preview is active while this pipeline runs.
     private final List<StyxCalibration.View> styxViews = new ArrayList<>();
     private boolean styxSnapshotPending = false;
+    private long styxPreviewHandle = 0;
+    private String styxPreviewBoardJson = null;
     private CameraCalibrationCoefficients styxCalibration;
 
     private boolean calibrating = false;
@@ -177,19 +179,30 @@ public class Calibrate3dPipeline
     }
 
     /**
-     * Styx backend: the board is found in the camera session. A snapshot asks for the board on the
-     * next frame, and that frame's record says whether the board was seen. No pixels reach Java, so
-     * the output is the frame itself (its streams are served from the camera session).
+     * Styx backend: continuous board preview draws detected ChArUco markers and corners onto the
+     * processed stream while aiming, and taking a snapshot captures the corners + full-resolution
+     * JPEG from the exact same frame.
      */
     private CVPipelineResult processStyx(StyxFrame frame) {
         if (calibrating) {
             return new CVPipelineResult(frame.sequenceID, 0, 0, List.of(), frame);
         }
+        String boardJson = null;
+        try {
+            boardJson = styxBoardJson();
+            if (frame.handle != styxPreviewHandle || !boardJson.equals(styxPreviewBoardJson)) {
+                StyxJNI.setBoardPreview(frame.handle, boardJson);
+                styxPreviewHandle = frame.handle;
+                styxPreviewBoardJson = boardJson;
+            }
+        } catch (RuntimeException e) {
+            logger.error("Cannot enable live calibration board preview: " + e.getMessage());
+        }
         if (takeSnapshot) {
             // Set snapshot to false even if we don't find a board
             takeSnapshot = false;
             try {
-                StyxJNI.requestBoard(frame.handle, styxBoardJson());
+                StyxJNI.requestBoard(frame.handle, boardJson != null ? boardJson : styxBoardJson());
                 styxSnapshotPending = true;
             } catch (IllegalArgumentException e) {
                 logger.error("Cannot look for the calibration board: " + e.getMessage());
@@ -198,13 +211,32 @@ public class Calibrate3dPipeline
             styxSnapshotPending = false;
             StyxResult.Board board = frame.result.board();
             if (board.found()) {
-                styxViews.add(StyxCalibration.View.of(board));
+                byte[] snapshotJpeg = null;
+                try {
+                    snapshotJpeg = StyxJNI.takeBoardSnapshotJpeg(frame.handle);
+                } catch (RuntimeException e) {
+                    logger.warn("Could not retrieve calibration snapshot JPEG: " + e.getMessage());
+                }
+                styxViews.add(StyxCalibration.View.of(board, snapshotJpeg));
                 broadcastState();
             } else {
                 logger.info("No calibration board found in the snapshot");
             }
         }
         return new CVPipelineResult(frame.sequenceID, 0, 0, List.of(), frame);
+    }
+
+    private void clearStyxBoardPreview() {
+        long handle = styxPreviewHandle;
+        styxPreviewHandle = 0;
+        styxPreviewBoardJson = null;
+        if (handle != 0) {
+            try {
+                StyxJNI.setBoardPreview(handle, null);
+            } catch (RuntimeException ignored) {
+                // Handle may already be closed during camera shutdown.
+            }
+        }
     }
 
     private String styxBoardJson() {
@@ -220,7 +252,7 @@ public class Calibrate3dPipeline
     }
 
     /** Styx backend: solve the camera over the snapshots with Eidos. Null when that fails. */
-    private CameraCalibrationCoefficients tryCalibrationStyx() {
+    private CameraCalibrationCoefficients tryCalibrationStyx(Path imageSavePath) {
         var s = getSettings();
         styxCalibration = null;
         if (styxViews.size() < 3) {
@@ -241,7 +273,8 @@ public class Calibrate3dPipeline
                             s.lensModel,
                             s.boardWidth,
                             s.boardHeight,
-                            s.gridSize);
+                            s.gridSize,
+                            imageSavePath);
             logger.info(
                     "CALIBRATION SUCCESS (Eidos) with "
                             + styxViews.size()
@@ -266,7 +299,7 @@ public class Calibrate3dPipeline
 
     public CameraCalibrationCoefficients tryCalibration(Path imageSavePath) {
         if (StyxBackend.enabled()) {
-            return tryCalibrationStyx();
+            return tryCalibrationStyx(imageSavePath);
         }
         this.calibrating = true;
 
@@ -296,6 +329,7 @@ public class Calibrate3dPipeline
     }
 
     public void finishCalibration() {
+        clearStyxBoardPreview();
         foundCornersList.forEach(it -> it.release());
         foundCornersList.clear();
         styxViews.clear();
@@ -355,6 +389,7 @@ public class Calibrate3dPipeline
 
     @Override
     public void release() {
+        clearStyxBoardPreview();
         foundCornersList.forEach(it -> it.release());
         foundCornersList.clear();
         styxViews.clear();

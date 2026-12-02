@@ -585,3 +585,42 @@ fn board_descriptions_are_validated_with_clear_errors() {
             .contains("bad board")
     );
 }
+
+#[test]
+fn solve_populates_poses_object_points_and_reprojection_errors() {
+    let board = chessboard(8, 8);
+    assert_eq!(board.inner_size(), (7, 7));
+    let cam = camera(LensModel::Fisheye);
+    let mut views = projected_views(&board, &cam, &poses());
+    // Inject deterministic sub-pixel noise so reprojection errors & view_rms are non-zero.
+    for (v_idx, view) in views.iter_mut().enumerate() {
+        for (c_idx, corner) in view.corners.iter_mut().enumerate() {
+            let s = ((v_idx * 31 + c_idx * 17) % 7) as f64 - 3.0;
+            corner.u += s * 0.08;
+            corner.v -= s * 0.06;
+        }
+    }
+    let solved = solve(&board, LensModel::Fisheye, &views).expect("solves with noise");
+    assert_eq!(solved.poses.len(), views.len());
+    assert_eq!(solved.object_points.len(), views.len());
+    assert_eq!(solved.reprojection_errors.len(), views.len());
+    assert!(solved.rms > 0.01, "expected non-zero rms, got {}", solved.rms);
+
+    for (v, view) in views.iter().enumerate() {
+        let pose = solved.poses[v];
+        assert!(pose.iter().all(|x| x.is_finite()), "view {v} pose not finite: {pose:?}");
+        assert!(pose[5] > 0.1, "view {v} board should sit in front of camera (tz > 0): {pose:?}");
+        assert_eq!(solved.object_points[v].len(), view.ids.len());
+        assert_eq!(solved.reprojection_errors[v].len(), view.ids.len());
+        let sum_sq: f64 = solved.reprojection_errors[v]
+            .iter()
+            .map(|e| e[0] * e[0] + e[1] * e[1])
+            .sum();
+        let computed_rms = (sum_sq / view.ids.len() as f64).sqrt();
+        assert!(
+            (computed_rms - solved.view_rms[v]).abs() < 1e-6,
+            "view {v}: computed rms {computed_rms} vs fit view_rms {}",
+            solved.view_rms[v]
+        );
+    }
+}

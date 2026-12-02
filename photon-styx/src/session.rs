@@ -31,12 +31,16 @@ use crate::calibrate::{self, Board};
 use crate::config::PipelineConfig;
 use crate::detect::{Detections, Detector, Overlay};
 use crate::geometry::{Rotation, rotate_plane};
-use crate::overlay::{self, Canvas};
+use crate::overlay::{self, BoardOverlay, Canvas};
 use crate::pack::{self, BoardRecord, FrameRecord, STAGES};
 
 /// The raw preview: downscales frames wider than 640 pixels, rotates per session orientation,
 /// 30 fps, JPEG quality 70 (encoded off the vision thread in full colour for NV12/I420).
 const PREVIEW_SCALE_WIDTH: u32 = 640;
+const SNAPSHOT_QUALITY: u8 = 85;
+/// Throttle continuous calibration-board preview detection to ~10 Hz so the live preview stream
+/// stays responsive at 30 FPS while aiming the board; explicit snapshot clicks run immediately.
+const BOARD_PREVIEW_INTERVAL_NS: u64 = 100_000_000;
 const PREVIEW_QUALITY: u8 = 70;
 /// Most frames a second either stream sends (the link to the viewer is the limit, not the
 /// camera: 120 fps of JPEGs swamps it).
@@ -193,6 +197,7 @@ impl<F, L> Pairer<F, L> {
 struct Job {
     frame: FrameLease<()>,
     overlays: Vec<Overlay>,
+    board_overlay: Option<BoardOverlay>,
     draw: bool,
     full_width: usize,
     rotation: Rotation,
@@ -542,6 +547,9 @@ impl Processed {
             if job.draw {
                 overlay::draw(&mut canvas, &job.overlays, scale);
             }
+            if let Some(board_overlay) = &job.board_overlay {
+                overlay::draw_board(&mut canvas, board_overlay, scale);
+            }
             let (cw, _) = Canvas::chroma_size(width, height);
             let input = PlanarInput::I420 {
                 y: &canvas.y,
@@ -567,19 +575,74 @@ impl Processed {
     }
 }
 
-/// A board detection for the record: found or not. A failed detection is logged and reported as
+/// A board detection for both the packed snapshot record and the live processed preview overlay.
+/// Coordinates are rotated into `rotation`'s frame. A failed detection is logged and reported as
 /// not found, so one bad frame never stops the stream.
-fn detect_board(board: &Board, frame: &FrameLease<()>) -> BoardRecord {
-    match calibrate::detect(board, frame) {
-        Ok(Some(found)) => BoardRecord {
-            found: true,
-            ids: found.ids.iter().map(|&id| id as i32).collect(),
-            corners: found.corners.iter().map(|c| [c.u, c.v]).collect(),
-        },
-        Ok(None) => BoardRecord::default(),
+fn detect_board_with_overlay(
+    board: &Board,
+    frame: &FrameLease<()>,
+    width: i32,
+    height: i32,
+    rotation: Rotation,
+) -> (BoardRecord, Option<BoardOverlay>) {
+    let (inner_cols, inner_rows) = board.inner_size();
+    let (wf, hf) = (f64::from(width), f64::from(height));
+    match calibrate::detect_preview(board, frame) {
+        Ok(Some(found)) => {
+            let ids: Vec<i32> = found.ids.iter().map(|&id| id as i32).collect();
+            let mut corners: Vec<[f64; 2]> = found.corners.iter().map(|c| [c.u, c.v]).collect();
+            let mut marker_quads = found.marker_quads;
+            if rotation != Rotation::Deg0 {
+                for c in &mut corners {
+                    let (u, v) = rotation.rotate_point(c[0], c[1], wf, hf);
+                    *c = [u, v];
+                }
+                for quad in &mut marker_quads {
+                    for k in 0..4 {
+                        let (u, v) = rotation.rotate_point(quad[2 * k], quad[2 * k + 1], wf, hf);
+                        quad[2 * k] = u;
+                        quad[2 * k + 1] = v;
+                    }
+                }
+            }
+            let overlay = BoardOverlay {
+                valid: found.valid,
+                inner_cols,
+                inner_rows,
+                ids: ids.clone(),
+                corners: corners.clone(),
+                marker_quads,
+            };
+            let record = if found.valid {
+                BoardRecord {
+                    found: true,
+                    ids,
+                    corners,
+                }
+            } else {
+                BoardRecord::default()
+            };
+            (record, Some(overlay))
+        }
+        Ok(None) => (BoardRecord::default(), None),
         Err(e) => {
             eprintln!("photonstyx: board detection failed: {e}");
-            BoardRecord::default()
+            (BoardRecord::default(), None)
+        }
+    }
+}
+
+/// Encodes `frame` at full resolution (rotated per `rotation`) as a JPEG for a calibration snapshot.
+fn encode_full_snapshot_jpeg(frame: &FrameLease<()>, rotation: Rotation) -> Option<Vec<u8>> {
+    let mut scratch = RawScratch::default();
+    let planes = extract_raw_planes(frame, usize::MAX, &mut scratch)?;
+    let mut encoder = JpegEncoder::new(SNAPSHOT_QUALITY);
+    let mut jpeg = Vec::new();
+    match encode_extracted_raw(&mut encoder, planes, rotation, &mut scratch, &mut jpeg) {
+        Ok(()) => Some(jpeg),
+        Err(e) => {
+            eprintln!("photonstyx: calibration snapshot JPEG encode failed: {e}");
+            None
         }
     }
 }
@@ -832,6 +895,12 @@ struct Capture {
     sequence: i64,
     /// A board detection asked for on the next frame (taken by `process`).
     board_request: Option<Board>,
+    /// Active calibration board for continuous live preview overlay on the processed stream.
+    board_preview: Option<Board>,
+    /// CLOCK_MONOTONIC ns of the last preview board detection (throttle).
+    board_preview_last_ns: u64,
+    /// Last detected board overlay, kept across frames between throttled preview detections.
+    last_board_overlay: Option<BoardOverlay>,
     /// The made-by of the last frame (diagnostics: PiSP or soft, per camera).
     made_by: Option<MadeBy>,
     /// The next frame's crop replaces [`Session::crop`] (set when the streams come back after a
@@ -860,6 +929,8 @@ pub struct Session {
     raw_thread: Mutex<Option<JoinHandle<()>>>,
     processed: Arc<Processed>,
     processed_thread: Mutex<Option<JoinHandle<()>>>,
+    /// Full-resolution JPEG captured on the most recent accepted calibration board snapshot.
+    snapshot_jpeg: Mutex<Option<Vec<u8>>>,
 }
 
 fn clock_ns(clock: libc::clockid_t) -> u64 {
@@ -987,6 +1058,9 @@ impl Session {
                 draw: true,
                 sequence: 0,
                 board_request: None,
+                board_preview: None,
+                board_preview_last_ns: 0,
+                last_board_overlay: None,
                 made_by: None,
                 crop_stale: false,
                 reconfigures: 0,
@@ -995,6 +1069,7 @@ impl Session {
             raw_thread: Mutex::new(Some(raw_thread)),
             processed,
             processed_thread: Mutex::new(Some(thread)),
+            snapshot_jpeg: Mutex::new(None),
         })
     }
 
@@ -1102,9 +1177,26 @@ impl Session {
     }
 
     /// Detect `board` on the next frame (calibration snapshots). The result rides in that frame's
-    /// record (see `pack.rs`); a later request replaces an unanswered one.
+    /// record (see `pack.rs`) and its full-resolution JPEG is held for [`Self::take_board_snapshot_jpeg`];
+    /// a later request replaces an unanswered one.
     pub fn request_board(&self, board: Board) {
         lock(&self.capture).board_request = Some(board);
+    }
+
+    /// Enable or disable continuous calibration-board preview detection on the processed stream.
+    /// `None` disables preview and clears any drawn board overlay immediately.
+    pub fn set_board_preview(&self, board: Option<Board>) {
+        let mut capture = lock(&self.capture);
+        if board.is_none() {
+            capture.last_board_overlay = None;
+        }
+        capture.board_preview = board;
+        capture.board_preview_last_ns = 0;
+    }
+
+    /// Takes the full-resolution JPEG captured alongside the most recent accepted board snapshot.
+    pub fn take_board_snapshot_jpeg(&self) -> Option<Vec<u8>> {
+        lock(&self.snapshot_jpeg).take()
     }
 
     /// Apply a control (`CONTROL_*`) through the service's control socket. Standard controls go
@@ -1220,17 +1312,29 @@ impl Session {
             Some(detector) => detector.process(picture, level_lease, rotation)?,
             None => Detections::default(),
         };
-        let board = capture.board_request.take().map(|board| {
-            let mut rec = detect_board(&board, picture);
-            if rotation != Rotation::Deg0 {
-                let (wf, hf) = (f64::from(width), f64::from(height));
-                for c in &mut rec.corners {
-                    let (u, v) = rotation.rotate_point(c[0], c[1], wf, hf);
-                    *c = [u, v];
-                }
+        let board = if let Some(board_cfg) = capture.board_request.take() {
+            let (rec, overlay) =
+                detect_board_with_overlay(&board_cfg, picture, width, height, rotation);
+            capture.last_board_overlay = overlay;
+            capture.board_preview_last_ns = detect_start;
+            *lock(&self.snapshot_jpeg) = if rec.found {
+                encode_full_snapshot_jpeg(picture, rotation)
+            } else {
+                None
+            };
+            Some(rec)
+        } else if let Some(preview_board) = capture.board_preview.as_ref() {
+            if detect_start.saturating_sub(capture.board_preview_last_ns) >= BOARD_PREVIEW_INTERVAL_NS
+            {
+                let (_rec, overlay) =
+                    detect_board_with_overlay(preview_board, picture, width, height, rotation);
+                capture.last_board_overlay = overlay;
+                capture.board_preview_last_ns = detect_start;
             }
-            rec
-        });
+            None
+        } else {
+            None
+        };
         frame.check().map_err(|e| format!("the frame was reused while detected on: {e:?}"))?;
         let detect_end = monotonic_ns();
 
@@ -1239,10 +1343,13 @@ impl Session {
         // The streams: the processed stream takes a share of the level (or the picture); the raw
         // preview prefers the 640x400 NV12 level (full colour, no downscale) and holds the ring
         // frame until its planes are copied out. Neither waits on the other.
-        if capture.processed_enabled && self.processed.due(detect_end) {
+        if (capture.processed_enabled || capture.board_preview.is_some())
+            && self.processed.due(detect_end)
+        {
             self.processed.put(Job {
                 frame: level_lease.share(),
                 overlays: detections.overlays.clone(),
+                board_overlay: capture.last_board_overlay.clone(),
                 draw: capture.draw,
                 full_width: rot_w,
                 rotation,

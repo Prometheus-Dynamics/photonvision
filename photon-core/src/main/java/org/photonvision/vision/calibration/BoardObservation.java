@@ -121,6 +121,9 @@ public final class BoardObservation implements Cloneable {
      * @return The loaded image, or null if it could not be loaded.
      */
     public Mat loadImage() {
+        if (this.snapshotDataLocation == null) {
+            return null;
+        }
         Mat img = Imgcodecs.imread(this.snapshotDataLocation.toString());
         if (img == null || img.empty() || img.rows() == 0 || img.cols() == 0) {
             return null;

@@ -253,10 +253,51 @@ pub extern "system" fn Java_org_photonvision_styx_StyxJNI_requestBoard(
     })
 }
 
+/// Enable or disable continuous calibration-board preview detection on the processed stream.
+/// Passing null or an empty string clears the preview board and any drawn board overlay.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_photonvision_styx_StyxJNI_setBoardPreview<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: jlong,
+    board: JString<'l>,
+) {
+    guarded(&mut env, "java/lang/IllegalArgumentException", (), |env| {
+        let parsed = if board.is_null() {
+            None
+        } else {
+            let json: String = env.get_string(&board).map_err(|e| e.to_string())?.into();
+            if json.trim().is_empty() {
+                None
+            } else {
+                Some(calibrate::BoardConfig::parse(&json)?)
+            }
+        };
+        session(handle)?.set_board_preview(parsed);
+        Ok(())
+    })
+}
+
+/// Takes the full-resolution JPEG captured on the most recent accepted board snapshot, or an empty
+/// byte array when none is available.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_photonvision_styx_StyxJNI_takeBoardSnapshotJpeg<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: jlong,
+) -> JByteArray<'l> {
+    guarded(&mut env, "java/lang/IllegalStateException", JByteArray::default(), |env| {
+        let bytes = session(handle)?.take_board_snapshot_jpeg().unwrap_or_default();
+        env.byte_array_from_slice(&bytes).map_err(|e| e.to_string())
+    })
+}
+
 /// Solve the camera from board views. Views are flat: `viewSizes[v]` corners of view `v`, taken in
 /// order from `ids` (chessboard or ChArUco corner ids) and `corners` (u, v pairs). Returns
-/// `[fx, fy, cx, cy, skew, rms, distortionCount, converged, distortion..., viewRms...]`, the
-/// distortion in OpenCV's order (k1 k2 p1 p2 k3 for `pinhole`, k1 k2 k3 k4 for `fisheye`).
+/// `[fx, fy, cx, cy, skew, rms, distortionCount, converged, distortion..., viewRms...,
+///   poses (V * 6: rx ry rz tx ty tz), objectPoints (total * 3: x y z),
+///   reprojectionErrors (total * 2: du dv)]`,
+/// with distortion in OpenCV's order (k1 k2 p1 p2 k3 for `pinhole`, k1 k2 k3 k4 for `fisheye`).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_photonvision_styx_StyxJNI_calibrate<'l>(
     mut env: JNIEnv<'l>,
@@ -278,7 +319,14 @@ pub extern "system" fn Java_org_photonvision_styx_StyxJNI_calibrate<'l>(
         let views = split_views(&sizes, &ids, &corners)?;
         let solved = calibrate::solve(&board, lens, &views)?;
 
-        let mut out = vec![
+        let total_corners: usize = views.iter().map(|v| v.ids.len()).sum();
+        let mut out = Vec::with_capacity(
+            8 + solved.distortion.len()
+                + solved.view_rms.len()
+                + solved.poses.len() * 6
+                + total_corners * 5,
+        );
+        out.extend([
             solved.fx,
             solved.fy,
             solved.cx,
@@ -287,9 +335,22 @@ pub extern "system" fn Java_org_photonvision_styx_StyxJNI_calibrate<'l>(
             solved.rms,
             solved.distortion.len() as f64,
             if solved.converged { 1.0 } else { 0.0 },
-        ];
+        ]);
         out.extend(&solved.distortion);
         out.extend(&solved.view_rms);
+        for pose in &solved.poses {
+            out.extend(pose);
+        }
+        for view_obj in &solved.object_points {
+            for pt in view_obj {
+                out.extend(pt);
+            }
+        }
+        for view_err in &solved.reprojection_errors {
+            for err in view_err {
+                out.extend(err);
+            }
+        }
         let array = env.new_double_array(out.len() as i32).map_err(|e| e.to_string())?;
         env.set_double_array_region(&array, 0, &out).map_err(|e| e.to_string())?;
         Ok(array)

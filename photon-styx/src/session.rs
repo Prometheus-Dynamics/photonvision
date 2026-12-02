@@ -474,13 +474,17 @@ fn reconnect_within(path: &std::path::Path) -> Result<Reader, String> {
 
 /// The end code a Styx service writes when it ends a camera's frame sockets for a run-time
 /// change (a mode switch, the ISP's outputs changed): the camera goes on, and its readers connect
-/// again on the same paths for the new frames. Styx `next` 48186131's `StreamEnd` predates it and
-/// reads it as `Unknown(4)` (`ENDED_RECONFIGURED` in later Styx).
+/// again on the same paths for the new frames. Styx `next` 48186131's `StreamEnd` predates the
+/// named variant and reads it as `Unknown(4)`; later Styx (e.g. `ed278c84`) decodes code 4 as
+/// `StreamEnd::Reconfigured`.
 const ENDED_RECONFIGURED: u32 = 4;
 
 /// Whether `error` is the end of a run-time change, after which the camera goes on.
 fn reconfigured(error: &ReadError) -> bool {
-    matches!(error, ReadError::Ended(StreamEnd::Unknown(ENDED_RECONFIGURED)))
+    matches!(
+        error,
+        ReadError::Ended(StreamEnd::Reconfigured | StreamEnd::Unknown(ENDED_RECONFIGURED))
+    )
 }
 
 /// What a reader gave: a frame, a stall or resume edge, the stream ended for a run-time change,
@@ -1205,5 +1209,15 @@ mod tests {
         let mut out = Vec::new();
         assert_eq!(copy_luma(&lease, &mut out), Some((4, 2)));
         assert_eq!(out, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn reconfigured_recognises_stream_end_reconfigured_and_unknown_code_4() {
+        assert!(reconfigured(&ReadError::Ended(StreamEnd::Reconfigured)));
+        assert!(reconfigured(&ReadError::Ended(StreamEnd::Unknown(
+            ENDED_RECONFIGURED
+        ))));
+        assert!(!reconfigured(&ReadError::Ended(StreamEnd::Closed)));
+        assert!(!reconfigured(&ReadError::Ended(StreamEnd::Unknown(99))));
     }
 }

@@ -536,7 +536,23 @@ public class VisionModule implements AutoCloseable {
                         pipelineSettings.cameraGain = -1;
                     }
 
-                    if (cameraQuirks.hasQuirk(CameraQuirk.AwbRedBlueGain)) {
+                    if (settables instanceof StyxSettables) {
+                        // On Styx, styx-service runs calibrated AWB (ov9782.toml) by default; do not
+                        // overwrite AWB with libcamera's legacy (11, 20) defaults on boot/pipeline load.
+                        if (pipelineSettings.cameraAutoWhiteBalance
+                                || (pipelineSettings.cameraRedGain == 11 && pipelineSettings.cameraBlueGain == 20)) {
+                            pipelineSettings.cameraAutoWhiteBalance = true;
+                            settables.setAutoWhiteBalance(true);
+                        } else {
+                            settables.setAutoWhiteBalance(false);
+                            if (pipelineSettings.cameraRedGain > 0) {
+                                settables.setRedGain(pipelineSettings.cameraRedGain);
+                            }
+                            if (pipelineSettings.cameraBlueGain > 0) {
+                                settables.setBlueGain(pipelineSettings.cameraBlueGain);
+                            }
+                        }
+                    } else if (cameraQuirks.hasQuirk(CameraQuirk.AwbRedBlueGain)) {
                         // If the AWB gains are disabled for some reason, re-enable it
                         if (pipelineSettings.cameraRedGain == -1) pipelineSettings.cameraRedGain = 11;
                         if (pipelineSettings.cameraBlueGain == -1) pipelineSettings.cameraBlueGain = 20;

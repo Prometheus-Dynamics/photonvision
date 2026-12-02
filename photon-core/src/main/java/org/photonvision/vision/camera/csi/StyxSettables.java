@@ -244,9 +244,11 @@ public class StyxSettables extends VisionSourceSettables {
         setAutoExposure(lastAutoExposure);
         setGain(lastGain);
         setAutoWhiteBalance(lastAwb);
-        if (!lastAwb) setWhiteBalanceTemp(lastColourTemp);
-        setRedGain((int) Math.round(lastRedGain * 10));
-        setBlueGain((int) Math.round(lastBlueGain * 10));
+        if (!lastAwb) {
+            setWhiteBalanceTemp(lastColourTemp);
+            setRedGain((int) Math.round(lastRedGain * 10));
+            setBlueGain((int) Math.round(lastBlueGain * 10));
+        }
     }
 
     /**
@@ -355,6 +357,7 @@ public class StyxSettables extends VisionSourceSettables {
 
     @Override
     public void setWhiteBalanceTemp(double temp) {
+        lastAwb = false;
         lastColourTemp = temp;
         setControl(StyxJNI.CONTROL_AWB, 0);
         setControl(StyxJNI.CONTROL_COLOUR_TEMPERATURE, temp);
@@ -393,12 +396,14 @@ public class StyxSettables extends VisionSourceSettables {
 
     @Override
     public void setRedGain(int red) {
+        lastAwb = false;
         lastRedGain = red / 10.0;
         setControl(StyxJNI.CONTROL_RED_GAIN, lastRedGain);
     }
 
     @Override
     public void setBlueGain(int blue) {
+        lastAwb = false;
         lastBlueGain = blue / 10.0;
         setControl(StyxJNI.CONTROL_BLUE_GAIN, lastBlueGain);
     }

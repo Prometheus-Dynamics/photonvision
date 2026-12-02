@@ -422,12 +422,25 @@ pub fn writes_for(kind: i32, value: f64) -> Result<Vec<Write>, String> {
         CONTROL_AE => vec![Write::Named("ae", on_off(value))],
         CONTROL_EV => vec![Write::Named("ev", text(value))],
         CONTROL_FPS => vec![Write::Standard(Control::FrameRate, ControlValue::Manual(milli(value)))],
-        CONTROL_AWB => vec![Write::Named("awb", on_off(value))],
+        CONTROL_AWB => {
+            if value != 0.0 {
+                // Hand both gains back to styx-aaa when enabling AWB so prior manual gains do not
+                // keep the service pinned in manual white balance.
+                vec![
+                    Write::Named("red_gain", "auto".to_string()),
+                    Write::Named("blue_gain", "auto".to_string()),
+                    Write::Named("awb", "on".to_string()),
+                ]
+            } else {
+                vec![Write::Named("awb", "off".to_string())]
+            }
+        }
         CONTROL_COLOUR_TEMPERATURE => {
             vec![Write::Standard(Control::WhiteBalance, ControlValue::Manual(value.max(0.0) as u32))]
         }
-        CONTROL_RED_GAIN => vec![Write::Named("red_gain", text(value))],
-        CONTROL_BLUE_GAIN => vec![Write::Named("blue_gain", text(value))],
+        // styx-service takes red_gain / blue_gain as positive integer milli-gains (1000 = 1.0x).
+        CONTROL_RED_GAIN => vec![Write::Named("red_gain", milli(value).max(1).to_string())],
+        CONTROL_BLUE_GAIN => vec![Write::Named("blue_gain", milli(value).max(1).to_string())],
         other => return Err(format!("unknown control {other}")),
     })
 }
@@ -1106,9 +1119,17 @@ mod tests {
         assert_eq!(writes_for(CONTROL_AE, 1.0).unwrap(), vec![Write::Named("ae", "on".into())]);
         assert_eq!(writes_for(CONTROL_EV, 0.5).unwrap(), vec![Write::Named("ev", "0.5".into())]);
         assert_eq!(writes_for(CONTROL_AWB, 0.0).unwrap(), vec![Write::Named("awb", "off".into())]);
-        assert_eq!(writes_for(CONTROL_AWB, 1.0).unwrap(), vec![Write::Named("awb", "on".into())]);
-        assert_eq!(writes_for(CONTROL_RED_GAIN, 1.5).unwrap(), vec![Write::Named("red_gain", "1.5".into())]);
-        assert_eq!(writes_for(CONTROL_BLUE_GAIN, 2.0).unwrap(), vec![Write::Named("blue_gain", "2".into())]);
+        assert_eq!(
+            writes_for(CONTROL_AWB, 1.0).unwrap(),
+            vec![
+                Write::Named("red_gain", "auto".into()),
+                Write::Named("blue_gain", "auto".into()),
+                Write::Named("awb", "on".into()),
+            ]
+        );
+        assert_eq!(writes_for(CONTROL_RED_GAIN, 1.5).unwrap(), vec![Write::Named("red_gain", "1500".into())]);
+        assert_eq!(writes_for(CONTROL_BLUE_GAIN, 2.0).unwrap(), vec![Write::Named("blue_gain", "2000".into())]);
+        assert_eq!(writes_for(CONTROL_RED_GAIN, 1.1).unwrap(), vec![Write::Named("red_gain", "1100".into())]);
     }
 
     /// Emitted frames as (name, level name), for comparing whole outputs.

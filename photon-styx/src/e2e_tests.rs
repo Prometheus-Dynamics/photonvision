@@ -11,6 +11,7 @@ use styx_format::{ColorRange, ColorSpace, FourCc, MediaFormat, Resolution};
 
 use crate::config::{CalibrationConfig, PipelineConfig};
 use crate::detect::{Detector, box_top, calibration_from};
+use crate::geometry::Rotation;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 800;
@@ -144,7 +145,7 @@ fn detects_and_solves_a_tag_through_the_raze_fisheye_calibration() {
         stream_divisor: 1,
     };
     let mut detector = Detector::new(&config).expect("detector");
-    let found = detector.process(&frame, &frame).expect("detection");
+    let found = detector.process(&frame, &frame, Rotation::Deg0).expect("detection");
     assert_eq!(found.targets.len(), 1, "one tag");
     let target = &found.targets[0];
     assert_eq!(target.id, 7);
@@ -172,7 +173,7 @@ fn detects_and_solves_a_tag_through_the_raze_fisheye_calibration() {
 
     // In 2D mode: no pose and no box.
     let mut flat = Detector::new(&PipelineConfig { solve_pnp: false, ..config.clone() }).expect("detector");
-    let found = flat.process(&frame, &frame).expect("detection");
+    let found = flat.process(&frame, &frame, Rotation::Deg0).expect("detection");
     assert!(found.targets[0].best[0].is_nan());
     assert!(found.overlays[0].top.is_none());
 }
@@ -216,14 +217,109 @@ fn eidos_reads_the_luma_plane_of_an_nv12_picture_as_grey() {
     let nv12 = nv12_of(&grey);
 
     let mut on_grey = Detector::new(&tag_config(cal_config.clone())).expect("detector");
-    let grey_found = on_grey.process(&grey, &grey).expect("grey detection");
+    let grey_found = on_grey.process(&grey, &grey, Rotation::Deg0).expect("grey detection");
     let mut on_nv12 = Detector::new(&tag_config(cal_config)).expect("detector");
-    let nv12_found = on_nv12.process(&nv12, &nv12).expect("nv12 detection");
+    let nv12_found = on_nv12.process(&nv12, &nv12, Rotation::Deg0).expect("nv12 detection");
 
     assert_eq!(grey_found.targets.len(), 1, "the grey frame has the tag");
     assert_eq!(nv12_found.targets.len(), grey_found.targets.len(), "same number of tags");
     for (g, n) in grey_found.targets.iter().zip(&nv12_found.targets) {
         assert_eq!(g.id, n.id);
         assert_eq!(g.corners, n.corners, "same corners from the same luma");
+    }
+}
+
+fn rotate_cal(c: CalibrationConfig, rot: Rotation) -> CalibrationConfig {
+    let (w, h) = (f64::from(WIDTH), f64::from(HEIGHT));
+    match rot {
+        Rotation::Deg0 => c,
+        Rotation::Deg90Ccw => CalibrationConfig {
+            fx: c.fy,
+            fy: c.fx,
+            cx: c.cy,
+            cy: w - c.cx,
+            skew: 0.0,
+            p1: -c.p2,
+            p2: c.p1,
+            ..c
+        },
+        Rotation::Deg180 => CalibrationConfig {
+            cx: w - c.cx,
+            cy: h - c.cy,
+            skew: 0.0,
+            p1: -c.p1,
+            p2: -c.p2,
+            ..c
+        },
+        Rotation::Deg270Ccw => CalibrationConfig {
+            fx: c.fy,
+            fy: c.fx,
+            cx: h - c.cy,
+            cy: c.cx,
+            skew: 0.0,
+            p1: c.p2,
+            p2: -c.p1,
+            ..c
+        },
+    }
+}
+
+#[test]
+fn detects_and_maps_corners_and_pose_for_all_four_rotations() {
+    let base_cal = CalibrationConfig { skew: 0.0, ..raze_calibration() };
+    let calibration = calibration_from(&base_cal);
+    let truth = truth();
+    let frame = render(7, &truth, &calibration);
+
+    let mut base_det = Detector::new(&tag_config(base_cal)).expect("base detector");
+    let base_found = base_det.process(&frame, &frame, Rotation::Deg0).expect("base detection");
+    let base_target = &base_found.targets[0];
+
+    for (rot, rz_deg) in [
+        (Rotation::Deg90Ccw, -90.0f64),
+        (Rotation::Deg180, 180.0f64),
+        (Rotation::Deg270Ccw, 90.0f64),
+    ] {
+        let rcal = rotate_cal(base_cal, rot);
+        let mut det = Detector::new(&tag_config(rcal)).expect("rotated detector");
+        let found = det.process(&frame, &frame, rot).expect("rotated detection");
+        assert_eq!(found.targets.len(), 1, "one tag for {rot:?}");
+        let target = &found.targets[0];
+        assert_eq!(target.id, 7);
+
+        // Corners match exact rotation of the 0-degree corners.
+        for i in 0..4 {
+            let (eu, ev) = rot.rotate_point(
+                base_target.corners[2 * i],
+                base_target.corners[2 * i + 1],
+                f64::from(WIDTH),
+                f64::from(HEIGHT),
+            );
+            assert!((target.corners[2 * i] - eu).abs() < 1e-6, "u{i} for {rot:?}");
+            assert!((target.corners[2 * i + 1] - ev).abs() < 1e-6, "v{i} for {rot:?}");
+        }
+
+        // Optical pose rotates about optical +Z: Rz(rz_deg) * truth.
+        let (s, c) = rz_deg.to_radians().sin_cos();
+        let rz = [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]];
+        let expected_se3 = Se3Transform {
+            rotation: RotationMatrix3 { m: crate::geometry::mat_mul(rz, truth.rotation.m) },
+            translation: Translation3 {
+                x: rz[0][0] * truth.translation.x + rz[0][1] * truth.translation.y,
+                y: rz[1][0] * truth.translation.x + rz[1][1] * truth.translation.y,
+                z: truth.translation.z,
+            },
+        };
+        let expected = crate::geometry::pose_array(&expected_se3);
+        let pos_err = (
+            (target.best[0] - expected[0]).powi(2)
+                + (target.best[1] - expected[1]).powi(2)
+                + (target.best[2] - expected[2]).powi(2)
+        )
+        .sqrt();
+        let ang_err = quaternion_angle(&target.best, &expected).to_degrees();
+        assert!(pos_err < 0.01, "{rot:?}: pos error {pos_err} m ({:?} vs {expected:?})", target.best);
+        assert!(ang_err < 2.0, "{rot:?}: angle error {ang_err} deg");
+        assert!(target.rms_best_px < 1.0, "{rot:?}: rms {}", target.rms_best_px);
     }
 }

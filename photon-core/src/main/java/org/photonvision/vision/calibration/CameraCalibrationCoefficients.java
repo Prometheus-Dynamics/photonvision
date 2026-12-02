@@ -114,20 +114,20 @@ public class CameraCalibrationCoefficients implements Releasable {
         if (rotation == ImageRotationMode.DEG_0) {
             return this;
         }
-        Mat rotatedIntrinsics = getCameraIntrinsicsMat().clone();
-        Mat rotatedDistCoeffs = getDistCoeffsMat().clone();
-        double cx = getCameraIntrinsicsMat().get(0, 2)[0];
-        double cy = getCameraIntrinsicsMat().get(1, 2)[0];
-        double fx = getCameraIntrinsicsMat().get(0, 0)[0];
-        double fy = getCameraIntrinsicsMat().get(1, 1)[0];
+        double[] rotatedIntrinsics = cameraIntrinsics.data.clone();
+        double[] rotatedDistCoeffs = distCoeffs.data.clone();
+        double fx = rotatedIntrinsics[0];
+        double cx = rotatedIntrinsics[2];
+        double fy = rotatedIntrinsics[4];
+        double cy = rotatedIntrinsics[5];
 
         boolean hasTangential = lensmodel == null || lensmodel == CameraLensModel.LENSMODEL_OPENCV;
         double p1 = 0;
         double p2 = 0;
-        if (hasTangential && getDistCoeffsMat().total() > 3) {
+        if (hasTangential && rotatedDistCoeffs.length > 3) {
             // only adjust p1 and p2 the rest are radial distortion coefficients
-            p1 = getDistCoeffsMat().get(0, 2)[0];
-            p2 = getDistCoeffsMat().get(0, 3)[0];
+            p1 = rotatedDistCoeffs[2];
+            p2 = rotatedDistCoeffs[3];
         }
 
         Size rotatedImageSize = null;
@@ -137,21 +137,16 @@ public class CameraCalibrationCoefficients implements Releasable {
             case DEG_0:
                 break;
             case DEG_270_CCW:
-                // FX
-                rotatedIntrinsics.put(0, 0, fy);
-                // FY
-                rotatedIntrinsics.put(1, 1, fx);
+                // FX / FY
+                rotatedIntrinsics[0] = fy;
+                rotatedIntrinsics[4] = fx;
+                // CX / CY
+                rotatedIntrinsics[2] = resolution.height - cy;
+                rotatedIntrinsics[5] = cx;
 
-                // CX
-                rotatedIntrinsics.put(0, 2, resolution.height - cy);
-                // CY
-                rotatedIntrinsics.put(1, 2, cx);
-
-                if (hasTangential) {
-                    // P1
-                    rotatedDistCoeffs.put(0, 2, p2);
-                    // P2
-                    rotatedDistCoeffs.put(0, 3, -p1);
+                if (hasTangential && rotatedDistCoeffs.length > 3) {
+                    rotatedDistCoeffs[2] = p2;
+                    rotatedDistCoeffs[3] = -p1;
                 }
 
                 // The rotated image size is the same as the unrotated image size, but the width and height
@@ -159,37 +154,29 @@ public class CameraCalibrationCoefficients implements Releasable {
                 rotatedImageSize = new Size(resolution.height, resolution.width);
                 break;
             case DEG_180_CCW:
-                // CX
-                rotatedIntrinsics.put(0, 2, resolution.width - cx);
-                // CY
-                rotatedIntrinsics.put(1, 2, resolution.height - cy);
+                // CX / CY
+                rotatedIntrinsics[2] = resolution.width - cx;
+                rotatedIntrinsics[5] = resolution.height - cy;
 
-                if (hasTangential) {
-                    // P1
-                    rotatedDistCoeffs.put(0, 2, -p1);
-                    // P2
-                    rotatedDistCoeffs.put(0, 3, -p2);
+                if (hasTangential && rotatedDistCoeffs.length > 3) {
+                    rotatedDistCoeffs[2] = -p1;
+                    rotatedDistCoeffs[3] = -p2;
                 }
 
                 // The rotated image size is the same as the unrotated image size
                 rotatedImageSize = resolution;
                 break;
             case DEG_90_CCW:
-                // FX
-                rotatedIntrinsics.put(0, 0, fy);
-                // FY
-                rotatedIntrinsics.put(1, 1, fx);
+                // FX / FY
+                rotatedIntrinsics[0] = fy;
+                rotatedIntrinsics[4] = fx;
+                // CX / CY
+                rotatedIntrinsics[2] = cy;
+                rotatedIntrinsics[5] = resolution.width - cx;
 
-                // CX
-                rotatedIntrinsics.put(0, 2, cy);
-                // CY
-                rotatedIntrinsics.put(1, 2, resolution.width - cx);
-
-                if (hasTangential) {
-                    // P1
-                    rotatedDistCoeffs.put(0, 2, -p2);
-                    // P2
-                    rotatedDistCoeffs.put(0, 3, p1);
+                if (hasTangential && rotatedDistCoeffs.length > 3) {
+                    rotatedDistCoeffs[2] = -p2;
+                    rotatedDistCoeffs[3] = p1;
                 }
 
                 // The rotated image size is the same as the unrotated image size, but the width and height
@@ -198,12 +185,13 @@ public class CameraCalibrationCoefficients implements Releasable {
                 break;
         }
 
-        JsonMatOfDouble newIntrinsics = JsonMatOfDouble.fromMat(rotatedIntrinsics);
+        JsonMatOfDouble newIntrinsics =
+                new JsonMatOfDouble(
+                        cameraIntrinsics.rows, cameraIntrinsics.cols, cameraIntrinsics.type, rotatedIntrinsics);
 
-        JsonMatOfDouble newDistCoeffs = JsonMatOfDouble.fromMat(rotatedDistCoeffs);
-
-        rotatedIntrinsics.release();
-        rotatedDistCoeffs.release();
+        JsonMatOfDouble newDistCoeffs =
+                new JsonMatOfDouble(
+                        distCoeffs.rows, distCoeffs.cols, distCoeffs.type, rotatedDistCoeffs);
 
         return new CameraCalibrationCoefficients(
                 rotatedImageSize,

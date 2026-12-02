@@ -104,7 +104,11 @@ public class StyxFrameProvider extends FrameProvider {
                         ? now - Math.max(0, StyxJNI.nowBoottimeNanos() - result.captureNanos())
                         : now;
         return new StyxFrame(
-                sequenceID, handle, result, timestamp, settables.getFrameStaticProperties());
+                sequenceID,
+                handle,
+                result,
+                timestamp,
+                settables.getFrameStaticProperties().rotate(settables.getRotation()));
     }
 
     @Override
@@ -114,7 +118,7 @@ public class StyxFrameProvider extends FrameProvider {
 
     @Override
     public void requestFrameRotation(ImageRotationMode rotationMode) {
-        // Rotation is not applied on this path yet.
+        settables.setRotation(rotationMode);
     }
 
     @Override

@@ -102,3 +102,143 @@ pub fn pose_array(pose: &Se3Transform) -> [f64; 7] {
 pub fn identity() -> Se3Transform {
     se3_identity()
 }
+
+/// Image rotation matching PhotonVision's `ImageRotationMode`:
+/// - `Deg0` (`0`): unrotated (`W x H`)
+/// - `Deg90Ccw` (`90`): OpenCV `ROTATE_90_COUNTERCLOCKWISE` (`H x W`, `(u, v) -> (v, W - u)`)
+/// - `Deg180` (`180`): OpenCV `ROTATE_180` (`W x H`, `(u, v) -> (W - u, H - v)`)
+/// - `Deg270Ccw` (`270`): OpenCV `ROTATE_90_CLOCKWISE` (`H x W`, `(u, v) -> (H - v, u)`)
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Rotation {
+    #[default]
+    Deg0 = 0,
+    Deg90Ccw = 1,
+    Deg180 = 2,
+    Deg270Ccw = 3,
+}
+
+impl Rotation {
+    pub fn from_u8(code: u8) -> Self {
+        match code {
+            1 => Self::Deg90Ccw,
+            2 => Self::Deg180,
+            3 => Self::Deg270Ccw,
+            _ => Self::Deg0,
+        }
+    }
+
+    pub fn from_degrees(degrees: i32) -> Result<Self, String> {
+        match degrees.rem_euclid(360) {
+            0 => Ok(Self::Deg0),
+            90 => Ok(Self::Deg90Ccw),
+            180 => Ok(Self::Deg180),
+            270 => Ok(Self::Deg270Ccw),
+            _ => Err(format!("unsupported rotation {degrees} (expected 0, 90, 180 or 270)")),
+        }
+    }
+
+    /// Output dimensions `(width, height)` after rotating a `(w, h)` image.
+    pub fn size(self, w: usize, h: usize) -> (usize, usize) {
+        match self {
+            Self::Deg0 | Self::Deg180 => (w, h),
+            Self::Deg90Ccw | Self::Deg270Ccw => (h, w),
+        }
+    }
+
+    /// Rotate a continuous pixel coordinate `(u, v)` from an unrotated `(w, h)` image into the
+    /// rotated image frame, matching `ImageRotationMode.rotatePoint` and
+    /// `CameraCalibrationCoefficients.rotateCoefficients`.
+    pub fn rotate_point(self, u: f64, v: f64, w: f64, h: f64) -> (f64, f64) {
+        match self {
+            Self::Deg0 => (u, v),
+            Self::Deg90Ccw => (v, w - u),
+            Self::Deg180 => (w - u, h - v),
+            Self::Deg270Ccw => (h - v, u),
+        }
+    }
+}
+
+/// Rotates a packed single-channel `w x h` plane into `dst`, returning `(out_w, out_h)`.
+pub fn rotate_plane(src: &[u8], w: usize, h: usize, rot: Rotation, dst: &mut Vec<u8>) -> (usize, usize) {
+    let (ow, oh) = rot.size(w, h);
+    dst.clear();
+    match rot {
+        Rotation::Deg0 => {
+            dst.extend_from_slice(&src[..w * h]);
+        }
+        Rotation::Deg180 => {
+            dst.reserve(w * h);
+            dst.extend(src[..w * h].iter().rev().copied());
+        }
+        Rotation::Deg90Ccw => {
+            // (x, y) -> (dx = y, dy = w - 1 - x) in ow = h, oh = w
+            dst.resize(ow * oh, 0);
+            for y in 0..h {
+                let row = &src[y * w..(y + 1) * w];
+                for x in 0..w {
+                    dst[(w - 1 - x) * ow + y] = row[x];
+                }
+            }
+        }
+        Rotation::Deg270Ccw => {
+            // (x, y) -> (dx = h - 1 - y, dy = x) in ow = h, oh = w
+            dst.resize(ow * oh, 0);
+            for y in 0..h {
+                let row = &src[y * w..(y + 1) * w];
+                let dx = h - 1 - y;
+                for x in 0..w {
+                    dst[x * ow + dx] = row[x];
+                }
+            }
+        }
+    }
+    (ow, oh)
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+
+    #[test]
+    fn rotate_plane_matches_opencv_conventions() {
+        // 3x2 image:
+        // [1, 2, 3]
+        // [4, 5, 6]
+        let src = [1u8, 2, 3, 4, 5, 6];
+        let mut dst = Vec::new();
+
+        assert_eq!(rotate_plane(&src, 3, 2, Rotation::Deg0, &mut dst), (3, 2));
+        assert_eq!(dst, [1, 2, 3, 4, 5, 6]);
+
+        // 90 CCW: top edge [1,2,3] becomes left column [3,2,1]
+        // [3, 6]
+        // [2, 5]
+        // [1, 4]
+        assert_eq!(rotate_plane(&src, 3, 2, Rotation::Deg90Ccw, &mut dst), (2, 3));
+        assert_eq!(dst, [3, 6, 2, 5, 1, 4]);
+
+        // 180:
+        // [6, 5, 4]
+        // [3, 2, 1]
+        assert_eq!(rotate_plane(&src, 3, 2, Rotation::Deg180, &mut dst), (3, 2));
+        assert_eq!(dst, [6, 5, 4, 3, 2, 1]);
+
+        // 270 CCW (= 90 CW): top edge [1,2,3] becomes right column [1,2,3]
+        // [4, 1]
+        // [5, 2]
+        // [6, 3]
+        assert_eq!(rotate_plane(&src, 3, 2, Rotation::Deg270Ccw, &mut dst), (2, 3));
+        assert_eq!(dst, [4, 1, 5, 2, 6, 3]);
+    }
+
+    #[test]
+    fn rotate_point_matches_photonvision_formulas() {
+        let (w, h) = (1280.0, 800.0);
+        let (u, v) = (100.0, 250.0);
+        assert_eq!(Rotation::Deg0.rotate_point(u, v, w, h), (100.0, 250.0));
+        assert_eq!(Rotation::Deg90Ccw.rotate_point(u, v, w, h), (250.0, 1180.0));
+        assert_eq!(Rotation::Deg180.rotate_point(u, v, w, h), (1180.0, 550.0));
+        assert_eq!(Rotation::Deg270Ccw.rotate_point(u, v, w, h), (550.0, 100.0));
+    }
+}

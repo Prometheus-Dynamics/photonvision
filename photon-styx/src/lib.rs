@@ -155,6 +155,20 @@ pub extern "system" fn Java_org_photonvision_styx_StyxJNI_configure(
     })
 }
 
+/// Set the session's output rotation (`0`, `90`, `180` or `270` degrees CCW, matching
+/// `ImageRotationMode`). Applies to raw preview, processed preview, and AprilTag coordinates.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_photonvision_styx_StyxJNI_setRotation(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    degrees: jint,
+) {
+    guarded(&mut env, "java/lang/IllegalArgumentException", (), |_| {
+        session(handle)?.set_rotation(degrees)
+    })
+}
+
 /// Apply a standard camera control (`session::CONTROL_*`); returns the value in effect.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_photonvision_styx_StyxJNI_setControl<'l>(

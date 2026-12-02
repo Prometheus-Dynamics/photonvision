@@ -18,7 +18,13 @@ package org.photonvision.vision.camera.csi;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.opencv.core.Size;
+import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
+import org.photonvision.vision.calibration.CameraLensModel;
+import org.photonvision.vision.calibration.JsonMatOfDouble;
+import org.photonvision.vision.opencv.ImageRotationMode;
 
 public class StyxSettablesTest {
     @Test
@@ -31,5 +37,42 @@ public class StyxSettablesTest {
         assertEquals(100.0, StyxSettables.exposureRawToUs(-5.0));
         assertEquals(80000.0, StyxSettables.exposureRawToUs(800.0));
         assertEquals(80000.0, StyxSettables.exposureRawToUs(5000.0));
+    }
+
+    @Test
+    public void testRotationDegreesAndCalibrationRotation() {
+        assertEquals(0, StyxSettables.rotationDegrees(null));
+        assertEquals(0, StyxSettables.rotationDegrees(ImageRotationMode.DEG_0));
+        assertEquals(90, StyxSettables.rotationDegrees(ImageRotationMode.DEG_90_CCW));
+        assertEquals(180, StyxSettables.rotationDegrees(ImageRotationMode.DEG_180_CCW));
+        assertEquals(270, StyxSettables.rotationDegrees(ImageRotationMode.DEG_270_CCW));
+
+        var cal =
+                new CameraCalibrationCoefficients(
+                        new Size(1280, 800),
+                        new JsonMatOfDouble(3, 3, 6, new double[] {600, 0, 620, 0, 610, 390, 0, 0, 1}),
+                        new JsonMatOfDouble(1, 5, 6, new double[] {0.1, -0.2, 0.01, -0.02, 0.03}),
+                        new double[0],
+                        List.of(),
+                        new Size(8, 8),
+                        0.02,
+                        CameraLensModel.LENSMODEL_OPENCV,
+                        null);
+
+        var r180 = cal.rotateCoefficients(ImageRotationMode.DEG_180_CCW);
+        assertEquals(1280, r180.resolution.width);
+        assertEquals(800, r180.resolution.height);
+        assertEquals(660.0, r180.getIntrinsicsArr()[2], 1e-9);
+        assertEquals(410.0, r180.getIntrinsicsArr()[5], 1e-9);
+        assertEquals(-0.01, r180.getDistCoeffsArr()[2], 1e-9);
+        assertEquals(0.02, r180.getDistCoeffsArr()[3], 1e-9);
+
+        var r90 = cal.rotateCoefficients(ImageRotationMode.DEG_90_CCW);
+        assertEquals(800, r90.resolution.width);
+        assertEquals(1280, r90.resolution.height);
+        assertEquals(610.0, r90.getIntrinsicsArr()[0], 1e-9);
+        assertEquals(600.0, r90.getIntrinsicsArr()[4], 1e-9);
+        assertEquals(390.0, r90.getIntrinsicsArr()[2], 1e-9);
+        assertEquals(660.0, r90.getIntrinsicsArr()[5], 1e-9);
     }
 }

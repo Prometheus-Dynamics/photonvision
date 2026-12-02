@@ -13,7 +13,7 @@
 
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::collections::VecDeque;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -22,20 +22,20 @@ use std::time::{Duration, Instant};
 
 use styx_control_client::ControlClient;
 use styx_controls::{Control, ControlValue, FrameMetadata, Hop, MadeBy};
+use styx_format::FourCc;
 use styx_frame::FrameLease;
 use styx_jpeg::{JpegEncoder, PlanarInput};
-use styx_preview::{Preview, PreviewConfig};
 use styx_socket::{Frame, Next, ReadError, Reader, StreamEnd};
 
 use crate::calibrate::{self, Board};
 use crate::config::PipelineConfig;
 use crate::detect::{Detections, Detector, Overlay};
+use crate::geometry::{Rotation, rotate_plane};
 use crate::overlay::{self, Canvas};
 use crate::pack::{self, BoardRecord, FrameRecord, STAGES};
 
-/// The raw preview: accepts frames up to 1920x1200 and downscales wider ones to 640 wide,
-/// 30 fps, JPEG quality 70 (encoded off the vision thread in full colour for NV12).
-const PREVIEW_MAX_INPUT: (u32, u32) = (1920, 1200);
+/// The raw preview: downscales frames wider than 640 pixels, rotates per session orientation,
+/// 30 fps, JPEG quality 70 (encoded off the vision thread in full colour for NV12/I420).
 const PREVIEW_SCALE_WIDTH: u32 = 640;
 const PREVIEW_QUALITY: u8 = 70;
 /// Most frames a second either stream sends (the link to the viewer is the limit, not the
@@ -195,6 +195,267 @@ struct Job {
     overlays: Vec<Overlay>,
     draw: bool,
     full_width: usize,
+    rotation: Rotation,
+}
+
+struct RawJob {
+    frame: Frame,
+    rotation: Rotation,
+}
+
+#[derive(Default)]
+struct RawScratch {
+    src_y: Vec<u8>,
+    src_u: Vec<u8>,
+    src_v: Vec<u8>,
+    rot_y: Vec<u8>,
+    rot_u: Vec<u8>,
+    rot_v: Vec<u8>,
+}
+
+enum ExtractedPlanes {
+    I420 { w: usize, h: usize, cw: usize, ch: usize },
+    Gray { w: usize, h: usize },
+}
+
+/// Extracts Y (and U/V for NV12/I420) from `frame`, downscaling integer-step to at most
+/// `max_width` wide, into `scratch.src_*`. Called while holding the frame lease so the ring slot
+/// can be released before rotation and JPEG encoding.
+fn extract_raw_planes(frame: &FrameLease<()>, max_width: usize, scratch: &mut RawScratch) -> Option<ExtractedPlanes> {
+    let format = *frame.format();
+    let w = format.resolution.width.get() as usize;
+    let h = format.resolution.height.get() as usize;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let step = if w > max_width { w.div_ceil(max_width) } else { 1 };
+    let read = frame.read()?;
+    match format.code {
+        FourCc::NV12 => {
+            let y_plane = read.plane(0)?;
+            let uv_plane = read.plane(1)?;
+            let sw = (w / step) & !1;
+            let sh = (h / step) & !1;
+            if sw == 0 || sh == 0 {
+                return None;
+            }
+            let (cw, ch) = (sw / 2, sh / 2);
+            scratch.src_y.clear();
+            scratch.src_y.reserve(sw * sh);
+            if step == 1 {
+                for y in 0..sh {
+                    let row = y * y_plane.stride;
+                    scratch.src_y.extend_from_slice(y_plane.data.get(row..row + sw)?);
+                }
+            } else {
+                for y in 0..sh {
+                    let row = (y * step) * y_plane.stride;
+                    let src_row = y_plane.data.get(row..row + sw * step)?;
+                    for x in 0..sw {
+                        scratch.src_y.push(src_row[x * step]);
+                    }
+                }
+            }
+            scratch.src_u.clear();
+            scratch.src_u.reserve(cw * ch);
+            scratch.src_v.clear();
+            scratch.src_v.reserve(cw * ch);
+            for cy in 0..ch {
+                let row = (cy * step) * uv_plane.stride;
+                let uv_row = uv_plane.data.get(row..row + cw * step * 2)?;
+                for cx in 0..cw {
+                    let off = cx * step * 2;
+                    scratch.src_u.push(uv_row[off]);
+                    scratch.src_v.push(uv_row[off + 1]);
+                }
+            }
+            Some(ExtractedPlanes::I420 { w: sw, h: sh, cw, ch })
+        }
+        FourCc::I420 | FourCc::YU12 => {
+            let y_plane = read.plane(0)?;
+            let u_plane = read.plane(1)?;
+            let v_plane = read.plane(2)?;
+            let sw = (w / step) & !1;
+            let sh = (h / step) & !1;
+            if sw == 0 || sh == 0 {
+                return None;
+            }
+            let (cw, ch) = (sw / 2, sh / 2);
+            scratch.src_y.clear();
+            scratch.src_y.reserve(sw * sh);
+            for y in 0..sh {
+                let row = (y * step) * y_plane.stride;
+                let src_row = y_plane.data.get(row..row + sw * step)?;
+                if step == 1 {
+                    scratch.src_y.extend_from_slice(src_row);
+                } else {
+                    for x in 0..sw {
+                        scratch.src_y.push(src_row[x * step]);
+                    }
+                }
+            }
+            scratch.src_u.clear();
+            scratch.src_u.reserve(cw * ch);
+            scratch.src_v.clear();
+            scratch.src_v.reserve(cw * ch);
+            for cy in 0..ch {
+                let u_row_off = (cy * step) * u_plane.stride;
+                let v_row_off = (cy * step) * v_plane.stride;
+                let u_row = u_plane.data.get(u_row_off..u_row_off + cw * step)?;
+                let v_row = v_plane.data.get(v_row_off..v_row_off + cw * step)?;
+                if step == 1 {
+                    scratch.src_u.extend_from_slice(u_row);
+                    scratch.src_v.extend_from_slice(v_row);
+                } else {
+                    for cx in 0..cw {
+                        scratch.src_u.push(u_row[cx * step]);
+                        scratch.src_v.push(v_row[cx * step]);
+                    }
+                }
+            }
+            Some(ExtractedPlanes::I420 { w: sw, h: sh, cw, ch })
+        }
+        _ => {
+            let y_plane = read.plane(0)?;
+            let sw = w / step;
+            let sh = h / step;
+            if sw == 0 || sh == 0 {
+                return None;
+            }
+            scratch.src_y.clear();
+            scratch.src_y.reserve(sw * sh);
+            for y in 0..sh {
+                let row = (y * step) * y_plane.stride;
+                let src_row = y_plane.data.get(row..row + sw * step)?;
+                if step == 1 {
+                    scratch.src_y.extend_from_slice(src_row);
+                } else {
+                    for x in 0..sw {
+                        scratch.src_y.push(src_row[x * step]);
+                    }
+                }
+            }
+            Some(ExtractedPlanes::Gray { w: sw, h: sh })
+        }
+    }
+}
+
+fn encode_extracted_raw(
+    encoder: &mut JpegEncoder,
+    planes: ExtractedPlanes,
+    rotation: Rotation,
+    scratch: &mut RawScratch,
+    jpeg: &mut Vec<u8>,
+) -> Result<(), String> {
+    match planes {
+        ExtractedPlanes::I420 { w, h, cw, ch } => {
+            let (rw, rh) = rotate_plane(&scratch.src_y, w, h, rotation, &mut scratch.rot_y);
+            let (rcw, _) = rotate_plane(&scratch.src_u, cw, ch, rotation, &mut scratch.rot_u);
+            let _ = rotate_plane(&scratch.src_v, cw, ch, rotation, &mut scratch.rot_v);
+            let input = PlanarInput::I420 {
+                y: &scratch.rot_y,
+                u: &scratch.rot_u,
+                v: &scratch.rot_v,
+                width: rw,
+                height: rh,
+                y_stride: rw,
+                c_stride: rcw,
+            };
+            encoder.encode(&input, jpeg).map_err(|e| format!("{e:?}"))
+        }
+        ExtractedPlanes::Gray { w, h } => {
+            let (rw, rh) = rotate_plane(&scratch.src_y, w, h, rotation, &mut scratch.rot_y);
+            let input = PlanarInput::Gray {
+                y: &scratch.rot_y,
+                width: rw,
+                height: rh,
+                stride: rw,
+            };
+            encoder.encode(&input, jpeg).map_err(|e| format!("{e:?}"))
+        }
+    }
+}
+
+/// The raw preview's encoder thread and its hand-offs (full-colour NV12/I420 or greyscale,
+/// downscaled and rotated off the vision thread, only while someone watches).
+struct RawPreview {
+    job: Mutex<Option<RawJob>>,
+    job_ready: Condvar,
+    out: Mutex<Latest>,
+    out_ready: Condvar,
+    watched_until: AtomicU64,
+    last_offer: AtomicU64,
+    stop: AtomicBool,
+}
+
+impl RawPreview {
+    fn new() -> Self {
+        Self {
+            job: Mutex::new(None),
+            job_ready: Condvar::new(),
+            out: Mutex::new(Latest { seq: 0, taken: 0, jpeg: Vec::new() }),
+            out_ready: Condvar::new(),
+            watched_until: AtomicU64::new(0),
+            last_offer: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+        }
+    }
+
+    fn due(&self, now: u64) -> bool {
+        if now > self.watched_until.load(Ordering::Relaxed) {
+            return false;
+        }
+        let interval = (1e9 / f64::from(STREAM_FPS)) as u64;
+        let last = self.last_offer.load(Ordering::Relaxed);
+        if now.saturating_sub(last) + interval / 8 < interval {
+            return false;
+        }
+        self.last_offer.store(now, Ordering::Relaxed);
+        true
+    }
+
+    fn put(&self, job: RawJob) {
+        let replaced = lock(&self.job).replace(job);
+        self.job_ready.notify_one();
+        drop(replaced);
+    }
+
+    fn run(&self) {
+        let mut encoder = JpegEncoder::new(PREVIEW_QUALITY);
+        // SAFETY: setpriority on this thread (who = 0 is the calling thread on Linux).
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10) };
+        let mut scratch = RawScratch::default();
+        let mut jpeg = Vec::new();
+        loop {
+            let job = {
+                let mut slot = lock(&self.job);
+                loop {
+                    if self.stop.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Some(job) = slot.take() {
+                        break job;
+                    }
+                    slot = self.job_ready.wait(slot).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            let extracted = extract_raw_planes(job.frame.lease(), PREVIEW_SCALE_WIDTH as usize, &mut scratch);
+            // Release the ring frame back to styx-service before rotation and JPEG encoding.
+            drop(job.frame);
+            let Some(planes) = extracted else {
+                continue;
+            };
+            if let Err(e) = encode_extracted_raw(&mut encoder, planes, job.rotation, &mut scratch, &mut jpeg) {
+                eprintln!("photonstyx: raw preview encode failed: {e}");
+                continue;
+            }
+            let mut out = lock(&self.out);
+            out.seq += 1;
+            std::mem::swap(&mut out.jpeg, &mut jpeg);
+            drop(out);
+            self.out_ready.notify_all();
+        }
+    }
 }
 
 struct Latest {
@@ -255,7 +516,8 @@ impl Processed {
         // Lower than the vision thread (as Styx's preview thread is).
         // SAFETY: setpriority on this thread (who = 0 is the calling thread on Linux).
         unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10) };
-        let (mut luma, mut u, mut v, mut jpeg) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut src_luma, mut luma, mut u, mut v, mut jpeg) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         loop {
             let job = {
                 let mut slot = lock(&self.job);
@@ -269,12 +531,13 @@ impl Processed {
                     slot = self.job_ready.wait(slot).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let Some((width, height)) = copy_luma(&job.frame, &mut luma) else {
+            let Some((raw_w, raw_h)) = copy_luma(&job.frame, &mut src_luma) else {
                 continue;
             };
-            let scale = width as f64 / job.full_width.max(1) as f64;
-            // The frame's buffer goes back to the service before the drawing and encoding.
+            // The frame's buffer goes back to the service before rotation, drawing and encoding.
             drop(job.frame);
+            let (width, height) = rotate_plane(&src_luma, raw_w, raw_h, job.rotation, &mut luma);
+            let scale = width as f64 / job.full_width.max(1) as f64;
             let mut canvas = Canvas::grey(std::mem::take(&mut luma), width, height, std::mem::take(&mut u), std::mem::take(&mut v));
             if job.draw {
                 overlay::draw(&mut canvas, &job.overlays, scale);
@@ -591,10 +854,10 @@ pub struct Session {
     /// change.
     isp0: PathBuf,
     level_path: PathBuf,
-    preview: Mutex<Option<Preview<(), Frame>>>,
-    /// The raw preview's reader, while someone watches it (the preview encodes only then).
-    watch: Mutex<Option<Reader>>,
-    watch_until: AtomicU64,
+    /// Active output rotation (`Rotation as u8`), applied to streams and detected coordinates.
+    rotation: AtomicU8,
+    raw: Arc<RawPreview>,
+    raw_thread: Mutex<Option<JoinHandle<()>>>,
     processed: Arc<Processed>,
     processed_thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -691,13 +954,14 @@ impl Session {
             None
         };
 
-        let preview = Preview::<(), Frame>::new(
-            PreviewConfig::new(PREVIEW_MAX_INPUT.0, PREVIEW_MAX_INPUT.1)
-                .scale_width(PREVIEW_SCALE_WIDTH)
-                .max_fps(f64::from(STREAM_FPS))
-                .quality(PREVIEW_QUALITY),
-        )
-        .map_err(|e| format!("cannot start the preview: {e}"))?;
+        let raw = Arc::new(RawPreview::new());
+        let raw_thread = {
+            let raw = raw.clone();
+            std::thread::Builder::new()
+                .name("photonstyx-raw".into())
+                .spawn(move || raw.run())
+                .map_err(|e| format!("cannot start the preview: {e}"))?
+        };
         let processed = Arc::new(Processed::new());
         let thread = {
             let processed = processed.clone();
@@ -712,6 +976,7 @@ impl Session {
             crop: Mutex::new(crop),
             isp0,
             level_path,
+            rotation: AtomicU8::new(Rotation::Deg0 as u8),
             capture: Mutex::new(Capture {
                 frames: Some(frames),
                 levels,
@@ -726,9 +991,8 @@ impl Session {
                 crop_stale: false,
                 reconfigures: 0,
             }),
-            preview: Mutex::new(Some(preview)),
-            watch: Mutex::new(None),
-            watch_until: AtomicU64::new(0),
+            raw,
+            raw_thread: Mutex::new(Some(raw_thread)),
             processed,
             processed_thread: Mutex::new(Some(thread)),
         })
@@ -806,9 +1070,11 @@ impl Session {
             capture.levels.take();
             capture.pairer.flush();
         }
-        lock(&self.watch).take();
-        if let Some(preview) = lock(&self.preview).take() {
-            drop(preview);
+        self.raw.stop.store(true, Ordering::Release);
+        self.raw.job_ready.notify_all();
+        lock(&self.raw.job).take();
+        if let Some(thread) = lock(&self.raw_thread).take() {
+            let _ = thread.join();
         }
         self.processed.stop.store(true, Ordering::Release);
         self.processed.job_ready.notify_all();
@@ -825,6 +1091,13 @@ impl Session {
         capture.detector = Some(detector);
         capture.processed_enabled = config.processed_stream;
         capture.draw = config.draw;
+        Ok(())
+    }
+
+    /// Set the session's output rotation (`0`, `90`, `180` or `270` degrees CCW).
+    pub fn set_rotation(&self, degrees: i32) -> Result<(), String> {
+        let rot = Rotation::from_degrees(degrees)?;
+        self.rotation.store(rot as u8, Ordering::Relaxed);
         Ok(())
     }
 
@@ -941,35 +1214,45 @@ impl Session {
         let record_sequence = capture.sequence;
 
         let level_lease = level.as_ref().map_or(picture, |l| l.lease());
+        let rotation = Rotation::from_u8(self.rotation.load(Ordering::Relaxed));
         let detect_start = monotonic_ns();
         let detections = match capture.detector.as_mut() {
-            Some(detector) => detector.process(picture, level_lease)?,
+            Some(detector) => detector.process(picture, level_lease, rotation)?,
             None => Detections::default(),
         };
-        let board = capture.board_request.take().map(|board| detect_board(&board, picture));
+        let board = capture.board_request.take().map(|board| {
+            let mut rec = detect_board(&board, picture);
+            if rotation != Rotation::Deg0 {
+                let (wf, hf) = (f64::from(width), f64::from(height));
+                for c in &mut rec.corners {
+                    let (u, v) = rotation.rotate_point(c[0], c[1], wf, hf);
+                    *c = [u, v];
+                }
+            }
+            rec
+        });
         frame.check().map_err(|e| format!("the frame was reused while detected on: {e:?}"))?;
         let detect_end = monotonic_ns();
 
+        let (rot_w, rot_h) = rotation.size(width as usize, height as usize);
+
         // The streams: the processed stream takes a share of the level (or the picture); the raw
-        // preview prefers the 640x400 NV12 level (full colour, no downscale) and keeps the ring
-        // frame's hold alive until encoding completes. Neither waits on the other.
+        // preview prefers the 640x400 NV12 level (full colour, no downscale) and holds the ring
+        // frame until its planes are copied out. Neither waits on the other.
         if capture.processed_enabled && self.processed.due(detect_end) {
             self.processed.put(Job {
                 frame: level_lease.share(),
                 overlays: detections.overlays.clone(),
                 draw: capture.draw,
-                full_width: width as usize,
+                full_width: rot_w,
+                rotation,
             });
         }
-        let watched = detect_end <= self.watch_until.load(Ordering::Relaxed);
-        if !watched {
-            if let Ok(mut watch) = self.watch.try_lock() {
-                watch.take();
-            }
-        } else if let Some(preview) = lock(&self.preview).as_ref() {
-            let preview_frame = level.unwrap_or(frame);
-            let preview_lease = preview_frame.lease().share();
-            preview.offer_held(preview_frame, &preview_lease);
+        if self.raw.due(detect_end) {
+            self.raw.put(RawJob {
+                frame: level.unwrap_or(frame),
+                rotation,
+            });
         }
 
         let mut stages = [0i64; STAGES];
@@ -982,8 +1265,8 @@ impl Session {
             capture_nanos,
             processing_nanos: (detect_end - detect_start) as i64,
             stages,
-            width,
-            height,
+            width: rot_w as i32,
+            height: rot_h as i32,
             multi: detections.multi,
             targets: detections.targets,
             made_by: made_code(made),
@@ -993,41 +1276,23 @@ impl Session {
         Ok(pack::encode(&record))
     }
 
-    /// Attaches a reader to the raw preview's ring: the preview's worker runs the handshake
-    /// between frames, so a camera that has stopped answers after its five-second bound.
-    fn attach_reader(&self) -> Result<Reader, String> {
-        let (server, client) = UnixStream::pair().map_err(|e| format!("cannot make the preview socket: {e}"))?;
-        lock(&self.preview)
-            .as_ref()
-            .ok_or("the camera is stopped")?
-            .attach(server);
-        Reader::connect(client).map_err(|e| format!("the preview did not answer: {e:?}"))
-    }
-
-    /// The newest raw JPEG (full colour when NV12, from the preview), waiting up to `timeout` for
-    /// a new one.
+    /// The newest raw JPEG (full colour when NV12/I420, rotated per session orientation),
+    /// waiting up to `timeout` for a new one.
     pub fn raw_jpeg(&self, timeout: Duration) -> Option<Vec<u8>> {
-        let deadline = Instant::now() + timeout;
-        self.watch_until.store(monotonic_ns() + WATCH_TIMEOUT_NS, Ordering::Relaxed);
-        let mut watch = lock(&self.watch);
-        if watch.is_none() {
-            *watch = self.attach_reader().ok();
+        self.raw
+            .watched_until
+            .store(monotonic_ns() + WATCH_TIMEOUT_NS, Ordering::Relaxed);
+        let guard = lock(&self.raw.out);
+        let (mut latest, _) = self
+            .raw
+            .out_ready
+            .wait_timeout_while(guard, timeout, |l| l.seq == l.taken)
+            .unwrap_or_else(|e| e.into_inner());
+        if latest.seq == latest.taken {
+            return None;
         }
-        let reader = watch.as_mut()?;
-        loop {
-            if let Some(frame) = reader.latest().ok()? {
-                return frame.read(jpeg_bytes).ok().flatten();
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return None;
-            }
-            reader.wait(Some(remaining)).ok()?;
-            if let Some(frame) = reader.latest().ok()? {
-                return frame.read(jpeg_bytes).ok().flatten();
-            }
-            std::thread::sleep(remaining.min(Duration::from_millis(5)));
-        }
+        latest.taken = latest.seq;
+        Some(latest.jpeg.clone())
     }
 
     /// The next processed JPEG (the frame with the detections drawn), waiting up to `timeout`.
@@ -1047,15 +1312,6 @@ impl Session {
         latest.taken = latest.seq;
         Some(latest.jpeg.clone())
     }
-}
-
-/// The encoded JPEG of one ring frame: its one plane, `len` bytes at its offset.
-fn jpeg_bytes(lease: &FrameLease<()>) -> Option<Vec<u8>> {
-    let plane = *lease.layouts().first()?;
-    let read = lease.read()?;
-    read.bytes()
-        .get(plane.offset..plane.offset.checked_add(plane.len)?)
-        .map(<[u8]>::to_vec)
 }
 
 impl Drop for Session {
@@ -1262,10 +1518,9 @@ mod tests {
     }
 
     #[test]
-    fn preview_accepts_full_1280x800_nv12_and_emits_colour_jpeg() {
+    fn raw_preview_encodes_and_rotates_nv12_to_colour_jpeg() {
         use styx_format::{ColorRange, ColorSpace, FourCc, MediaFormat, Resolution};
         use styx_frame::{BufferSize, FrameEntry, FramePool, packed_layouts};
-        use styx_preview::Offer;
 
         let (w, h) = (1280u32, 800u32);
         let format = MediaFormat::new(
@@ -1283,31 +1538,26 @@ mod tests {
             planes.plane(1).unwrap().data.fill(200);
         }
 
-        let preview = Preview::<()>::new(
-            PreviewConfig::new(PREVIEW_MAX_INPUT.0, PREVIEW_MAX_INPUT.1)
-                .scale_width(PREVIEW_SCALE_WIDTH)
-                .max_fps(f64::from(STREAM_FPS))
-                .quality(PREVIEW_QUALITY),
-        )
-        .unwrap();
-        let (server, client) = UnixStream::pair().unwrap();
-        preview.attach(server);
-        let mut reader = Reader::connect(client).unwrap();
-
-        assert_eq!(preview.offer(&lease), Offer::Queued);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let frame = loop {
-            if let Some(frame) = reader.latest().unwrap() {
-                break frame;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for preview JPEG: {:?}", preview.stats());
-            let _ = reader.wait(Some(Duration::from_millis(20)));
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        let jpeg = frame.read(jpeg_bytes).unwrap().expect("JPEG bytes");
-        assert!(jpeg.len() > 100 && jpeg[0] == 0xFF && jpeg[1] == 0xD8, "valid JPEG");
-        // Verify SOF0 marker (FF C0) has 3 colour components (YCbCr, not 1-component greyscale).
-        let sof0 = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).expect("SOF0 marker");
-        assert_eq!(jpeg[sof0 + 9], 3, "NV12 preview JPEG must be 3-component colour");
+        let mut encoder = JpegEncoder::new(PREVIEW_QUALITY);
+        let mut scratch = RawScratch::default();
+        let mut jpeg = Vec::new();
+        for (rot, expected_w, expected_h) in [
+            (Rotation::Deg0, 640u16, 400u16),
+            (Rotation::Deg90Ccw, 400u16, 640u16),
+            (Rotation::Deg180, 640u16, 400u16),
+            (Rotation::Deg270Ccw, 400u16, 640u16),
+        ] {
+            let planes = extract_raw_planes(&lease, PREVIEW_SCALE_WIDTH as usize, &mut scratch)
+                .expect("extract NV12");
+            encode_extracted_raw(&mut encoder, planes, rot, &mut scratch, &mut jpeg).expect("encode JPEG");
+            assert!(jpeg.len() > 100 && jpeg[0] == 0xFF && jpeg[1] == 0xD8, "valid JPEG for {rot:?}");
+            // Parse SOF0 marker (FF C0): [len_hi, len_lo, prec, height_hi, height_lo, width_hi, width_lo, components]
+            let sof0 = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).expect("SOF0 marker");
+            let jh = u16::from_be_bytes([jpeg[sof0 + 5], jpeg[sof0 + 6]]);
+            let jw = u16::from_be_bytes([jpeg[sof0 + 7], jpeg[sof0 + 8]]);
+            let comps = jpeg[sof0 + 9];
+            assert_eq!((jw, jh), (expected_w, expected_h), "dimensions for {rot:?}");
+            assert_eq!(comps, 3, "NV12 preview JPEG must be 3-component colour for {rot:?}");
+        }
     }
 }

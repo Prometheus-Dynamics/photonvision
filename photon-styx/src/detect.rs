@@ -16,7 +16,7 @@ use eidos_core::catalog::OpParams;
 use eidos_detectors::catalog::TrackedDetectorParams;
 
 use crate::config::{CalibrationConfig, PipelineConfig};
-use crate::geometry::{eidos_reference_from_tag, pose_array, se3_from_wpilib, wpilib_camera_from_optical};
+use crate::geometry::{Rotation, eidos_reference_from_tag, pose_array, se3_from_wpilib, wpilib_camera_from_optical};
 use crate::pack::{MultiRecord, TargetRecord};
 
 /// What one frame produced.
@@ -142,7 +142,13 @@ impl Detector {
     /// Detect every tag in `frame`, with `level` as its pyramid level (the mask prep thresholds
     /// it). The level is ISP output 1 from the service, paired with `frame` by id (see
     /// `session.rs`); with no level the frame is passed as its own level.
-    pub fn process(&mut self, frame: &FrameLease, level: &FrameLease) -> Result<Detections, String> {
+    ///
+    /// Detection runs zero-copy on the unrotated frame; detected corners are mapped into the
+    /// `rotation` frame before PnP, undistortion and overlay projection (matching the rotated
+    /// calibration PhotonVision sends in `PipelineConfig`).
+    pub fn process(&mut self, frame: &FrameLease, level: &FrameLease, rotation: Rotation) -> Result<Detections, String> {
+        let frame_w = f64::from(frame.format().resolution.width.get());
+        let frame_h = f64::from(frame.format().resolution.height.get());
         self.tracked
             .apply_into(
                 TrackedTagArgs {
@@ -152,11 +158,11 @@ impl Detector {
                 &mut self.out,
             )
             .map_err(|e| format!("tag detection failed: {e:?}"))?;
-        self.results()
+        self.results(frame_w, frame_h, rotation)
     }
 
     /// The detections of the frame just detected (`self.out`), with poses when calibrated.
-    fn results(&mut self) -> Result<Detections, String> {
+    fn results(&mut self, frame_w: f64, frame_h: f64, rotation: Rotation) -> Result<Detections, String> {
         let kept = &self.out.validated.kept.items;
         let refined = &self.out.refined.items;
         let mut targets = Vec::with_capacity(kept.len());
@@ -168,9 +174,9 @@ impl Detector {
             let Some(quad) = refined.get(i).or_else(|| self.out.corners.items.get(i)) else {
                 continue;
             };
-            let px = quad.corners.map(|p| PixelCoordinate {
-                u: f64::from(p.x),
-                v: f64::from(p.y),
+            let px = quad.corners.map(|p| {
+                let (u, v) = rotation.rotate_point(f64::from(p.x), f64::from(p.y), frame_w, frame_h);
+                PixelCoordinate { u, v }
             });
             let flat = [
                 px[0].u, px[0].v, px[1].u, px[1].v, px[2].u, px[2].v, px[3].u, px[3].v,

@@ -33,6 +33,7 @@ import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.calibration.JsonMatOfDouble;
 import org.photonvision.vision.camera.csi.LibcameraGpuSource.FPSRatedVideoMode;
 import org.photonvision.vision.frame.FrameStaticProperties;
+import org.photonvision.vision.opencv.ImageRotationMode;
 import org.photonvision.vision.processes.VisionSourceSettables;
 import org.wpilib.util.PixelFormat;
 import org.wpilib.vision.camera.VideoMode;
@@ -97,6 +98,7 @@ public class StyxSettables extends VisionSourceSettables {
     static final double MAX_EXPOSURE_RAW = 800.0;
 
     private long handle = 0;
+    private volatile ImageRotationMode rotation = ImageRotationMode.DEG_0;
     private double lastExposureRaw = 20.0;
     private boolean lastAutoExposure = false;
     private int lastGain = 50;
@@ -163,6 +165,36 @@ public class StyxSettables extends VisionSourceSettables {
         }
     }
 
+    /** Degrees CCW for {@link StyxJNI#setRotation}, matching {@link ImageRotationMode}. */
+    static int rotationDegrees(ImageRotationMode mode) {
+        if (mode == null) return 0;
+        return switch (mode) {
+            case DEG_0 -> 0;
+            case DEG_90_CCW -> 90;
+            case DEG_180_CCW -> 180;
+            case DEG_270_CCW -> 270;
+        };
+    }
+
+    public ImageRotationMode getRotation() {
+        return rotation;
+    }
+
+    public void setRotation(ImageRotationMode rotationMode) {
+        ImageRotationMode next = rotationMode == null ? ImageRotationMode.DEG_0 : rotationMode;
+        synchronized (CAMERA_LOCK) {
+            if (rotation == next && handle != 0) return;
+            rotation = next;
+            if (handle != 0) {
+                try {
+                    StyxJNI.setRotation(handle, rotationDegrees(next));
+                } catch (RuntimeException e) {
+                    logger.warn("Could not apply Styx rotation " + next + ": " + e.getMessage());
+                }
+            }
+        }
+    }
+
     /** Close the session (the camera is released). */
     public void close() {
         synchronized (CAMERA_LOCK) {
@@ -225,6 +257,7 @@ public class StyxSettables extends VisionSourceSettables {
             try {
                 handle = StyxJNI.open(styxName, mode.width, mode.height, mode.fps);
                 crop = StyxJNI.cropRect(handle);
+                StyxJNI.setRotation(handle, rotationDegrees(rotation));
                 logger.info(
                         "Opened Styx camera "
                                 + getConfiguration().nickname

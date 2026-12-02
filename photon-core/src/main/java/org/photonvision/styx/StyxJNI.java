@@ -107,6 +107,13 @@ public final class StyxJNI {
     /** Pipeline configuration as JSON (see photon-styx/src/config.rs). */
     public static native void configure(long handle, String json);
 
+    /**
+     * Set the session's output rotation ({@code 0}, {@code 90}, {@code 180}, or {@code 270} degrees
+     * CCW, matching {@link org.photonvision.vision.opencv.ImageRotationMode}). Applies to raw
+     * preview, processed preview, and AprilTag coordinates.
+     */
+    public static native void setRotation(long handle, int degrees);
+
     /** Apply a standard control (CONTROL_*); returns the value in effect (NaN if unknown). */
     public static native double setControl(long handle, int kind, double value);
 

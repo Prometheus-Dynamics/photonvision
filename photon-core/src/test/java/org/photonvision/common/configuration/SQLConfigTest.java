@@ -455,4 +455,58 @@ public class SQLConfigTest {
         assertEquals(103, status.bluePin);
         assertTrue(status.activeHigh);
     }
+
+    @Test
+    public void testOsImageHardwareConfigFallbackAndEmptyUpgrade() throws IOException {
+        var configDir = tmpDir.resolve("os_image_hw_config");
+        var osImageDir = tmpDir.resolve("opt_photonvision_config");
+        Files.createDirectories(configDir);
+        Files.createDirectories(osImageDir);
+        var osImageHw = osImageDir.resolve("hardwareConfig.json");
+        Files.writeString(
+                osImageHw,
+                """
+                {
+                  "deviceName": "Raze",
+                  "ledPins": [13],
+                  "ledsCanDim": true,
+                  "ledBrightnessRange": [0, 100],
+                  "statusRGBPins": [101, 102, 103],
+                  "statusRGBActiveHigh": true,
+                  "setGPIOCommand": "echo {s} > /run/photonvision-os/led-{p}",
+                  "setPWMCommand": "echo {v} > /run/photonvision-os/led-{p}",
+                  "vendorFOV": -1
+                }
+                """);
+
+        // Fresh DB with no hardwareConfig.json in configDir falls back to OS image path.
+        var freshLoader = new ConfigProvider(configDir, "fresh.sqlite", osImageHw);
+        freshLoader.load();
+        var freshHw = freshLoader.getConfig().getHardwareConfig();
+        assertEquals("Raze", freshHw.deviceName);
+        assertEquals(List.of(13), freshHw.ledPins);
+        assertTrue(freshHw.hasGPIOCommandsConfigured());
+        assertTrue(freshHw.statusLEDConfig.isPresent());
+
+        // Existing DB that saved a blank default HardwareConfig (e.g. upgrade from pv1498 -> pv1499)
+        // picks up the OS image hardwareConfig.json automatically.
+        var blankLoader = new ConfigProvider(configDir, "upgrade.sqlite", null);
+        blankLoader.load();
+        assertTrue(blankLoader.getConfig().getHardwareConfig().isDefaultEmpty());
+        blankLoader.saveToDisk();
+
+        var upgradedLoader = new ConfigProvider(configDir, "upgrade.sqlite", osImageHw);
+        upgradedLoader.load();
+        var upgradedHw = upgradedLoader.getConfig().getHardwareConfig();
+        assertEquals("Raze", upgradedHw.deviceName);
+        assertEquals(List.of(13), upgradedHw.ledPins);
+        assertTrue(upgradedHw.hasGPIOCommandsConfigured());
+
+        // A saved non-empty HardwareConfig still takes precedence over the OS image file.
+        upgradedHw.deviceName = "CustomRaze";
+        upgradedLoader.saveToDisk();
+        var customLoader = new ConfigProvider(configDir, "upgrade.sqlite", osImageHw);
+        customLoader.load();
+        assertEquals("CustomRaze", customLoader.getConfig().getHardwareConfig().deviceName);
+    }
 }

@@ -58,6 +58,7 @@ public final class StyxMjpegServer implements AutoCloseable {
     private final Object lock = new Object();
     private byte[] latest = new byte[0];
     private long sequence = 0;
+    private int clients = 0;
     private volatile boolean running = true;
     private final Thread acceptor;
     private final Thread feeder;
@@ -93,6 +94,17 @@ public final class StyxMjpegServer implements AutoCloseable {
 
     private void feed(JpegSource source) {
         while (running) {
+            synchronized (lock) {
+                while (running && clients == 0) {
+                    try {
+                        lock.wait(1000);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }
+            if (!running) break;
             byte[] jpeg;
             try {
                 jpeg = source.next(500);
@@ -137,25 +149,36 @@ public final class StyxMjpegServer implements AutoCloseable {
             out.flush();
             client.setSoTimeout(0);
             long seen = -1;
-            while (running) {
-                byte[] jpeg;
-                synchronized (lock) {
-                    while (running && sequence == seen) {
-                        lock.wait(1000);
+            synchronized (lock) {
+                clients++;
+                lock.notifyAll();
+            }
+            try {
+                while (running) {
+                    byte[] jpeg;
+                    synchronized (lock) {
+                        while (running && (sequence == seen || latest.length == 0)) {
+                            lock.wait(1000);
+                        }
+                        if (!running || latest.length == 0) continue;
+                        seen = sequence;
+                        jpeg = latest;
                     }
-                    seen = sequence;
-                    jpeg = latest;
+                    out.write(
+                            ("--"
+                                            + BOUNDARY
+                                            + "\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                            + jpeg.length
+                                            + "\r\n\r\n")
+                                    .getBytes(StandardCharsets.US_ASCII));
+                    out.write(jpeg);
+                    out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
                 }
-                out.write(
-                        ("--"
-                                        + BOUNDARY
-                                        + "\r\nContent-Type: image/jpeg\r\nContent-Length: "
-                                        + jpeg.length
-                                        + "\r\n\r\n")
-                                .getBytes(StandardCharsets.US_ASCII));
-                out.write(jpeg);
-                out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
-                out.flush();
+            } finally {
+                synchronized (lock) {
+                    clients--;
+                }
             }
         } catch (IOException e) {
             // The client went away.

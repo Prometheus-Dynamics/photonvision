@@ -257,7 +257,10 @@ public class VisionModule implements AutoCloseable {
                             outputStreamPort,
                             timeout -> {
                                 long handle = settables.handle();
-                                return handle == 0 ? new byte[0] : StyxJNI.processedJpeg(handle, timeout);
+                                if (handle == 0) return new byte[0];
+                                return pipelineManager.getDriverMode()
+                                        ? StyxJNI.rawJpeg(handle, timeout)
+                                        : StyxJNI.processedJpeg(handle, timeout);
                             });
             styxInputStream.start();
             styxOutputStream.start();
@@ -646,11 +649,13 @@ public class VisionModule implements AutoCloseable {
             internalMap.put("width", videoMode.width);
             internalMap.put("height", videoMode.height);
             internalMap.put("fps", videoMode.fps);
-            internalMap.put(
-                    "pixelFormat",
-                    ((videoMode instanceof LibcameraGpuSource.FPSRatedVideoMode)
-                            ? "Picam"
-                            : videoMode.pixelFormat.toString()));
+            String pixelFormat =
+                    (visionSource.getSettables() instanceof StyxSettables styxSettables)
+                            ? styxSettables.formatLabel(videoMode)
+                            : ((videoMode instanceof LibcameraGpuSource.FPSRatedVideoMode)
+                                    ? "Picam"
+                                    : videoMode.pixelFormat.toString());
+            internalMap.put("pixelFormat", pixelFormat);
 
             temp.add(internalMap);
         }

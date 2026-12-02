@@ -170,7 +170,7 @@ public class HardwareManager implements AutoCloseable {
                         hardwareConfig.setGPIOCommand,
                         hardwareConfig.setPWMCommand,
                         hardwareConfig.setPWMFrequencyCommand,
-                        hardwareConfig.setPWMFrequencyCommand);
+                        hardwareConfig.releaseGPIOCommand);
         CustomDeviceFactory deviceFactory = new CustomDeviceFactory(adapter);
         BoardPinInfo pinInfo = deviceFactory.getBoardPinInfo();
 

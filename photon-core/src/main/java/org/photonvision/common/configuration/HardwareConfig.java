@@ -132,11 +132,27 @@ public class HardwareConfig {
      * @return True if any gpio command has been configured to be non-empty, false otherwise
      */
     public final boolean hasGPIOCommandsConfigured() {
-        return getGPIOCommand != ""
-                || setGPIOCommand != ""
-                || setPWMCommand != ""
-                || setPWMFrequencyCommand != ""
-                || releaseGPIOCommand != "";
+        return (getGPIOCommand != null && !getGPIOCommand.isEmpty())
+                || (setGPIOCommand != null && !setGPIOCommand.isEmpty())
+                || (setPWMCommand != null && !setPWMCommand.isEmpty())
+                || (setPWMFrequencyCommand != null && !setPWMFrequencyCommand.isEmpty())
+                || (releaseGPIOCommand != null && !releaseGPIOCommand.isEmpty());
+    }
+
+    /**
+     * @return True if no hardware configuration fields have been populated (matches {@code new
+     *     HardwareConfig()}).
+     */
+    public final boolean isDefaultEmpty() {
+        return (deviceName == null || deviceName.isEmpty())
+                && (ledPins == null || ledPins.isEmpty())
+                && !ledsCanDim
+                && (ledBrightnessRange == null || ledBrightnessRange.isEmpty())
+                && ledPWMFrequency == 0
+                && (statusLEDConfig == null || statusLEDConfig.isEmpty())
+                && !hasGPIOCommandsConfigured()
+                && (restartHardwareCommand == null || restartHardwareCommand.isEmpty())
+                && !hasPresetFOV();
     }
 
     @Override

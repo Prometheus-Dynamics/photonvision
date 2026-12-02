@@ -33,8 +33,10 @@ use crate::detect::{Detections, Detector, Overlay};
 use crate::overlay::{self, Canvas};
 use crate::pack::{self, BoardRecord, FrameRecord, STAGES};
 
-/// The raw preview: at most 640x400, 30 fps, JPEG quality 70 (encoded off the vision thread).
-const PREVIEW_MAX_SIZE: (u32, u32) = (640, 400);
+/// The raw preview: accepts frames up to 1920x1200 and downscales wider ones to 640 wide,
+/// 30 fps, JPEG quality 70 (encoded off the vision thread in full colour for NV12).
+const PREVIEW_MAX_INPUT: (u32, u32) = (1920, 1200);
+const PREVIEW_SCALE_WIDTH: u32 = 640;
 const PREVIEW_QUALITY: u8 = 70;
 /// Most frames a second either stream sends (the link to the viewer is the limit, not the
 /// camera: 120 fps of JPEGs swamps it).
@@ -576,7 +578,7 @@ pub struct Session {
     /// change.
     isp0: PathBuf,
     level_path: PathBuf,
-    preview: Mutex<Option<Preview<()>>>,
+    preview: Mutex<Option<Preview<(), Frame>>>,
     /// The raw preview's reader, while someone watches it (the preview encodes only then).
     watch: Mutex<Option<Reader>>,
     watch_until: AtomicU64,
@@ -676,8 +678,9 @@ impl Session {
             None
         };
 
-        let preview = Preview::<()>::new(
-            PreviewConfig::new(PREVIEW_MAX_SIZE.0, PREVIEW_MAX_SIZE.1)
+        let preview = Preview::<(), Frame>::new(
+            PreviewConfig::new(PREVIEW_MAX_INPUT.0, PREVIEW_MAX_INPUT.1)
+                .scale_width(PREVIEW_SCALE_WIDTH)
                 .max_fps(f64::from(STREAM_FPS))
                 .quality(PREVIEW_QUALITY),
         )
@@ -899,14 +902,14 @@ impl Session {
             }
         };
         for (frame, level) in emitted {
-            let record = self.detect(capture, &frame, level.as_ref())?;
+            let record = self.detect(capture, frame, level)?;
             capture.ready.push_back(record);
         }
         Ok(true)
     }
 
     /// Detects on one ISP output 0 frame with its level (or none) and packs its record.
-    fn detect(&self, capture: &mut Capture, frame: &Frame, level: Option<&Frame>) -> Result<Vec<u8>, String> {
+    fn detect(&self, capture: &mut Capture, frame: Frame, level: Option<Frame>) -> Result<Vec<u8>, String> {
         let taken = monotonic_ns();
         // Hops and the exposure midpoint are CLOCK_MONOTONIC; the result is on CLOCK_BOOTTIME
         // (PhotonVision's latency).
@@ -924,7 +927,7 @@ impl Session {
         capture.made_by = made;
         let record_sequence = capture.sequence;
 
-        let level_lease = level.map_or(picture, |l| l.lease());
+        let level_lease = level.as_ref().map_or(picture, |l| l.lease());
         let detect_start = monotonic_ns();
         let detections = match capture.detector.as_mut() {
             Some(detector) => detector.process(picture, level_lease)?,
@@ -934,8 +937,9 @@ impl Session {
         frame.check().map_err(|e| format!("the frame was reused while detected on: {e:?}"))?;
         let detect_end = monotonic_ns();
 
-        // The streams: the processed stream takes a share of the level (or the picture), the raw
-        // preview takes the picture by reference. Neither waits on the other.
+        // The streams: the processed stream takes a share of the level (or the picture); the raw
+        // preview prefers the 640x400 NV12 level (full colour, no downscale) and keeps the ring
+        // frame's hold alive until encoding completes. Neither waits on the other.
         if capture.processed_enabled && self.processed.due(detect_end) {
             self.processed.put(Job {
                 frame: level_lease.share(),
@@ -950,7 +954,9 @@ impl Session {
                 watch.take();
             }
         } else if let Some(preview) = lock(&self.preview).as_ref() {
-            preview.offer(picture);
+            let preview_frame = level.unwrap_or(frame);
+            let preview_lease = preview_frame.lease().share();
+            preview.offer_held(preview_frame, &preview_lease);
         }
 
         let mut stages = [0i64; STAGES];
@@ -985,17 +991,30 @@ impl Session {
         Reader::connect(client).map_err(|e| format!("the preview did not answer: {e:?}"))
     }
 
-    /// The newest raw JPEG (grey, from the preview), waiting up to `timeout` for a new one.
+    /// The newest raw JPEG (full colour when NV12, from the preview), waiting up to `timeout` for
+    /// a new one.
     pub fn raw_jpeg(&self, timeout: Duration) -> Option<Vec<u8>> {
+        let deadline = Instant::now() + timeout;
         self.watch_until.store(monotonic_ns() + WATCH_TIMEOUT_NS, Ordering::Relaxed);
         let mut watch = lock(&self.watch);
         if watch.is_none() {
             *watch = self.attach_reader().ok();
         }
         let reader = watch.as_mut()?;
-        reader.wait(Some(timeout)).ok()?;
-        let frame = reader.latest().ok()??;
-        frame.read(jpeg_bytes).ok().flatten()
+        loop {
+            if let Some(frame) = reader.latest().ok()? {
+                return frame.read(jpeg_bytes).ok().flatten();
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            reader.wait(Some(remaining)).ok()?;
+            if let Some(frame) = reader.latest().ok()? {
+                return frame.read(jpeg_bytes).ok().flatten();
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(5)));
+        }
     }
 
     /// The next processed JPEG (the frame with the detections drawn), waiting up to `timeout`.
@@ -1219,5 +1238,55 @@ mod tests {
         ))));
         assert!(!reconfigured(&ReadError::Ended(StreamEnd::Closed)));
         assert!(!reconfigured(&ReadError::Ended(StreamEnd::Unknown(99))));
+    }
+
+    #[test]
+    fn preview_accepts_full_1280x800_nv12_and_emits_colour_jpeg() {
+        use styx_format::{ColorRange, ColorSpace, FourCc, MediaFormat, Resolution};
+        use styx_frame::{BufferSize, FrameEntry, FramePool, packed_layouts};
+        use styx_preview::Offer;
+
+        let (w, h) = (1280u32, 800u32);
+        let format = MediaFormat::new(
+            FourCc::NV12,
+            Resolution::new(w, h).unwrap(),
+            ColorSpace::Srgb,
+            ColorRange::Full,
+        );
+        let layouts = packed_layouts(format.code, w, h, None, None).unwrap();
+        let pool: FramePool<()> = FramePool::host(2, BufferSize::new(layouts.span().unwrap(), 0)).unwrap();
+        let mut lease = pool.acquire(FrameEntry::new(1, 1_000_000, format, layouts)).unwrap();
+        {
+            let mut planes = lease.write().unwrap();
+            planes.plane(0).unwrap().data.fill(128);
+            planes.plane(1).unwrap().data.fill(200);
+        }
+
+        let preview = Preview::<()>::new(
+            PreviewConfig::new(PREVIEW_MAX_INPUT.0, PREVIEW_MAX_INPUT.1)
+                .scale_width(PREVIEW_SCALE_WIDTH)
+                .max_fps(f64::from(STREAM_FPS))
+                .quality(PREVIEW_QUALITY),
+        )
+        .unwrap();
+        let (server, client) = UnixStream::pair().unwrap();
+        preview.attach(server);
+        let mut reader = Reader::connect(client).unwrap();
+
+        assert_eq!(preview.offer(&lease), Offer::Queued);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let frame = loop {
+            if let Some(frame) = reader.latest().unwrap() {
+                break frame;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for preview JPEG: {:?}", preview.stats());
+            let _ = reader.wait(Some(Duration::from_millis(20)));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let jpeg = frame.read(jpeg_bytes).unwrap().expect("JPEG bytes");
+        assert!(jpeg.len() > 100 && jpeg[0] == 0xFF && jpeg[1] == 0xD8, "valid JPEG");
+        // Verify SOF0 marker (FF C0) has 3 colour components (YCbCr, not 1-component greyscale).
+        let sof0 = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).expect("SOF0 marker");
+        assert_eq!(jpeg[sof0 + 9], 3, "NV12 preview JPEG must be 3-component colour");
     }
 }

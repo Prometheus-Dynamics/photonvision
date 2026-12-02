@@ -17,6 +17,7 @@
 package org.photonvision.vision.camera.csi;
 
 import org.photonvision.common.configuration.CameraConfiguration;
+import org.photonvision.common.configuration.ConfigProvider;
 import org.photonvision.vision.camera.CameraType;
 import org.photonvision.vision.camera.QuirkyCamera;
 import org.photonvision.vision.frame.FrameProvider;
@@ -60,12 +61,12 @@ public class StyxCameraSource extends VisionSource {
 
     @Override
     public boolean isVendorCamera() {
-        return false;
+        return ConfigProvider.getInstance().getConfig().getHardwareConfig().hasPresetFOV();
     }
 
     @Override
     public boolean hasLEDs() {
-        return false;
+        return !ConfigProvider.getInstance().getConfig().getHardwareConfig().ledPins.isEmpty();
     }
 
     @Override

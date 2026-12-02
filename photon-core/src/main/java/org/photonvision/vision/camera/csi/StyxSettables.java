@@ -86,8 +86,18 @@ public class StyxSettables extends VisionSourceSettables {
     private final Map<VideoMode, String> formats = new IdentityHashMap<>();
     /** Whether the modes came from the service (which then switches them at run time). */
     private boolean serviceModes = false;
+    /**
+     * Raw exposure slider units are 100 us (0.1 ms), matching V4L2_CID_EXPOSURE_ABSOLUTE and
+     * PhotonVision's default pipeline values (cameraExposureRaw = 20 -> 2,000 us = 2 ms; 6 -> 600
+     * us). Range 1..800 maps to 100 us..80,000 us (0.1 ms..80 ms).
+     */
+    static final double EXPOSURE_UNIT_US = 100.0;
+
+    static final double MIN_EXPOSURE_RAW = 1.0;
+    static final double MAX_EXPOSURE_RAW = 800.0;
+
     private long handle = 0;
-    private double lastExposureUs = 20000;
+    private double lastExposureRaw = 20.0;
     private boolean lastAutoExposure = false;
     private int lastGain = 50;
     private boolean lastAwb = true;
@@ -232,7 +242,6 @@ public class StyxSettables extends VisionSourceSettables {
         currentVideoMode = mode;
         // The session starts with its defaults: reapply what the user set.
         setAutoExposure(lastAutoExposure);
-        if (!lastAutoExposure) setExposureRaw(lastExposureUs);
         setGain(lastGain);
         setAutoWhiteBalance(lastAwb);
         if (!lastAwb) setWhiteBalanceTemp(lastColourTemp);
@@ -261,6 +270,12 @@ public class StyxSettables extends VisionSourceSettables {
     @Override
     public List<VideoMode> getAllVideoModes() {
         return videoModes;
+    }
+
+    /** Format label for the UI video-mode dropdown (the service's format name, or "Styx"). */
+    public String formatLabel(VideoMode videoMode) {
+        String fmt = formats.get(videoMode);
+        return (fmt != null && !fmt.isEmpty()) ? fmt : "Styx";
     }
 
     /**
@@ -307,28 +322,35 @@ public class StyxSettables extends VisionSourceSettables {
         frameStaticProperties = new FrameStaticProperties(mode, getFOV(), windowed);
     }
 
+    /** Converts PhotonVision's raw exposure value (100 us units) to clamped microseconds. */
+    static double exposureRawToUs(double exposureRaw) {
+        return Math.clamp(exposureRaw, MIN_EXPOSURE_RAW, MAX_EXPOSURE_RAW) * EXPOSURE_UNIT_US;
+    }
+
     @Override
     public void setExposureRaw(double exposureRaw) {
-        lastExposureUs = exposureRaw;
+        lastExposureRaw = exposureRaw;
         setControl(StyxJNI.CONTROL_AE, 0);
-        double us = Math.clamp(exposureRaw, getMinExposureRaw(), getMaxExposureRaw());
-        setControl(StyxJNI.CONTROL_EXPOSURE_US, us);
+        setControl(StyxJNI.CONTROL_EXPOSURE_US, exposureRawToUs(exposureRaw));
     }
 
     @Override
     public double getMinExposureRaw() {
-        return 7;
+        return MIN_EXPOSURE_RAW;
     }
 
     @Override
     public double getMaxExposureRaw() {
-        return 80000;
+        return MAX_EXPOSURE_RAW;
     }
 
     @Override
     public void setAutoExposure(boolean cameraAutoExposure) {
         lastAutoExposure = cameraAutoExposure;
         setControl(StyxJNI.CONTROL_AE, cameraAutoExposure ? 1 : 0);
+        if (!cameraAutoExposure) {
+            setControl(StyxJNI.CONTROL_EXPOSURE_US, exposureRawToUs(lastExposureRaw));
+        }
     }
 
     @Override

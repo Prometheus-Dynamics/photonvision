@@ -84,6 +84,11 @@ public class ConfigProvider {
     /** Hardware config an OS image may ship in the config folder; see defaultHardwareConfig(). */
     static final String IMAGE_HARDWARE_CONFIG_FNAME = "hardwareConfig.json";
 
+    /** Fallback location where a read-only OS image ships its board hardwareConfig.json. */
+    static final Path OS_IMAGE_HARDWARE_CONFIG_PATH =
+            Path.of("/opt/photonvision/photonvision_config/hardwareConfig.json");
+
+    private final Path osImageHardwareConfigPath;
     private final String dbPath;
     private final String url;
     private int dbVersion;
@@ -92,6 +97,11 @@ public class ConfigProvider {
     private final Object m_mutex = new Object();
 
     public ConfigProvider(Path rootPath, String dbName) {
+        this(rootPath, dbName, OS_IMAGE_HARDWARE_CONFIG_PATH);
+    }
+
+    ConfigProvider(Path rootPath, String dbName, Path osImageHardwareConfigPath) {
+        this.osImageHardwareConfigPath = osImageHardwareConfigPath;
         File rootFolder = rootPath.toFile();
         configDirectoryFile = rootFolder;
         // Make sure root dir exists
@@ -403,21 +413,30 @@ public class ConfigProvider {
     }
 
     /**
-     * The hardware config to use when the database has none. An OS image can ship its board's config
-     * (LED commands, vendor FOV, ...) as hardwareConfig.json in the config folder; it applies until a
+     * The hardware config to use when the database has none (or only an unconfigured empty default).
+     * An OS image can ship its board's config (LED commands, vendor FOV, ...) as hardwareConfig.json
+     * in the config folder or in the read-only OS image at {@code
+     * /opt/photonvision/photonvision_config/hardwareConfig.json}; it applies until a non-empty
      * hardware config is uploaded or saved.
      */
     private HardwareConfig defaultHardwareConfig() {
-        var file = configDirectoryFile.toPath().resolve(IMAGE_HARDWARE_CONFIG_FNAME);
-        if (Files.isRegularFile(file)) {
-            try {
-                var cfg = Jsonb.instance().type(HardwareConfig.class).fromJson(Files.readString(file));
-                if (cfg != null) {
-                    logger.info("Loaded HardwareConfig from " + file);
-                    return cfg;
+        List<Path> candidates =
+                osImageHardwareConfigPath != null
+                        ? List.of(
+                                configDirectoryFile.toPath().resolve(IMAGE_HARDWARE_CONFIG_FNAME),
+                                osImageHardwareConfigPath)
+                        : List.of(configDirectoryFile.toPath().resolve(IMAGE_HARDWARE_CONFIG_FNAME));
+        for (var file : candidates) {
+            if (Files.isRegularFile(file)) {
+                try {
+                    var cfg = Jsonb.instance().type(HardwareConfig.class).fromJson(Files.readString(file));
+                    if (cfg != null) {
+                        logger.info("Loaded HardwareConfig from " + file);
+                        return cfg;
+                    }
+                } catch (IOException | IllegalStateException | JsonException e) {
+                    logger.error("Could not read " + file + ", trying next fallback", e);
                 }
-            } catch (IOException | IllegalStateException | JsonException e) {
-                logger.error("Could not read " + file + ", using the built-in default", e);
             }
         }
         return new HardwareConfig();
@@ -506,6 +525,13 @@ public class ConfigProvider {
             var hardwareConfig =
                     loadConfigOrDefault(
                             conn, GlobalKeys.HARDWARE_CONFIG, HardwareConfig.class, this::defaultHardwareConfig);
+            if (hardwareConfig != null && hardwareConfig.isDefaultEmpty()) {
+                var imageDefault = defaultHardwareConfig();
+                if (!imageDefault.isDefaultEmpty()) {
+                    logger.info("Replacing empty saved HardwareConfig with OS image hardwareConfig.json");
+                    hardwareConfig = imageDefault;
+                }
+            }
             var hardwareSettings =
                     loadConfigOrDefault(
                             conn, GlobalKeys.HARDWARE_SETTINGS, HardwareSettings.class, HardwareSettings::new);

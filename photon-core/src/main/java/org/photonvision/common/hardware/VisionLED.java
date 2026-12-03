@@ -21,8 +21,13 @@ import com.diozero.devices.LED;
 import com.diozero.devices.PwmLed;
 import com.diozero.internal.spi.NativeDeviceFactoryInterface;
 import com.diozero.sbc.BoardPinInfo;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -35,7 +40,9 @@ import org.wpilib.networktables.NetworkTableEvent;
 public class VisionLED implements AutoCloseable {
     private static final Logger logger = new Logger(VisionLED.class, LogGroup.VisionModule);
     private static final String blinkTaskID = "VisionLEDBlink";
+    private static final Path DEFAULT_BRIGHTNESS_FILE = Path.of("/run/photonvision-os/led-brightness");
 
+    private Path brightnessFile = DEFAULT_BRIGHTNESS_FILE;
     private final List<LED> visionLEDs = new ArrayList<>();
     private final List<PwmLed> dimmableVisionLEDs = new ArrayList<>();
     private final int brightnessMin;
@@ -86,10 +93,40 @@ public class VisionLED implements AutoCloseable {
     public void setBrightness(int percentage) {
         mappedBrightness =
                 (float) (MathUtils.map(percentage, 0.0, 100.0, brightnessMin, brightnessMax) / 100.0);
+        writeBrightnessFile(mappedBrightness);
         if (currentOutputState) {
             for (PwmLed led : dimmableVisionLEDs) {
                 led.setValue(mappedBrightness);
             }
+        }
+    }
+
+    /** Package-private hook for unit tests to redirect the brightness state file. */
+    void setBrightnessFileForTest(Path path) {
+        this.brightnessFile = path;
+    }
+
+    private void writeBrightnessFile(float brightness) {
+        Path target = brightnessFile;
+        if (target == null) {
+            return;
+        }
+        Path parent = target.getParent();
+        if (parent == null || !Files.isDirectory(parent)) {
+            return;
+        }
+        float clamped = Math.max(0.0f, Math.min(1.0f, brightness));
+        String content = String.format(Locale.ROOT, "%.4f%n", clamped);
+        Path tmp = parent.resolve("." + target.getFileName() + ".tmp");
+        try {
+            Files.writeString(tmp, content);
+            try {
+                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException atomicUnsupported) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            logger.debug("Failed to write LED brightness file " + target + ": " + e.getMessage());
         }
     }
 

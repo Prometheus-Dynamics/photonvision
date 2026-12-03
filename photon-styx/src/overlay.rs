@@ -153,11 +153,22 @@ fn glyph(ch: char) -> [u8; 5] {
     }
 }
 
-/// Draw `overlays` (full-frame pixels) on `canvas`, which is the frame scaled by `scale`.
-pub fn draw(canvas: &mut Canvas, overlays: &[Overlay], scale: f64) {
+/// Draw `overlays` (full-frame pixels) on `canvas`, which is the frame scaled by `(scale_x, scale_y)`.
+pub fn draw(canvas: &mut Canvas, overlays: &[Overlay], scale_x: f64, scale_y: f64) {
     let thick = if canvas.width >= 960 { 3 } else { 2 };
     let text_scale = if canvas.width >= 960 { 4 } else { 3 };
-    let s = |pts: &[f64; 8]| pts.map(|v| v * scale);
+    let s = |pts: &[f64; 8]| {
+        [
+            pts[0] * scale_x,
+            pts[1] * scale_y,
+            pts[2] * scale_x,
+            pts[3] * scale_y,
+            pts[4] * scale_x,
+            pts[5] * scale_y,
+            pts[6] * scale_x,
+            pts[7] * scale_y,
+        ]
+    };
     for o in overlays {
         let base = s(&o.corners);
         if let Some(top) = o.top.as_ref().map(s) {
@@ -201,13 +212,13 @@ pub struct BoardOverlay {
     pub marker_quads: Vec<[f64; 8]>,
 }
 
-/// Draw `board` (full-frame pixels) on `canvas`, which is the frame scaled by `scale`.
+/// Draw `board` (full-frame pixels) on `canvas`, which is the frame scaled by `(scale_x, scale_y)`.
 ///
 /// Draws decoded ChArUco marker outlines in blue, connects adjacent inner corners along rows and
 /// columns with a row-rainbow palette (matching OpenCV's `drawChessboardCorners`), draws corner
 /// dots (green when ready for snapshot, orange when partial), and marks corner 0 with a yellow
 /// crosshair.
-pub fn draw_board(canvas: &mut Canvas, board: &BoardOverlay, scale: f64) {
+pub fn draw_board(canvas: &mut Canvas, board: &BoardOverlay, scale_x: f64, scale_y: f64) {
     if board.corners.is_empty() && board.marker_quads.is_empty() {
         return;
     }
@@ -217,7 +228,16 @@ pub fn draw_board(canvas: &mut Canvas, board: &BoardOverlay, scale: f64) {
 
     // 1. ChArUco ArUco marker outlines in blue.
     for quad in &board.marker_quads {
-        let scaled = quad.map(|v| v * scale);
+        let scaled = [
+            quad[0] * scale_x,
+            quad[1] * scale_y,
+            quad[2] * scale_x,
+            quad[3] * scale_y,
+            quad[4] * scale_x,
+            quad[5] * scale_y,
+            quad[6] * scale_x,
+            quad[7] * scale_y,
+        ];
         canvas.polygon(&scaled, thick.min(2), pillar());
     }
 
@@ -229,7 +249,7 @@ pub fn draw_board(canvas: &mut Canvas, board: &BoardOverlay, scale: f64) {
             if let Ok(idx) = usize::try_from(id)
                 && idx < total
             {
-                by_id[idx] = Some((pt[0] * scale, pt[1] * scale));
+                by_id[idx] = Some((pt[0] * scale_x, pt[1] * scale_y));
             }
         }
         let row_palette = [
@@ -264,7 +284,7 @@ pub fn draw_board(canvas: &mut Canvas, board: &BoardOverlay, scale: f64) {
     // 3. Corner dots (bright green when snapshot-ready, orange when partial).
     let corner_color = if board.valid { outline() } else { top_face() };
     for (&id, &pt) in board.ids.iter().zip(&board.corners) {
-        let (x, y) = (pt[0] * scale, pt[1] * scale);
+        let (x, y) = (pt[0] * scale_x, pt[1] * scale_y);
         if !(x.is_finite() && y.is_finite()) {
             continue;
         }
@@ -295,7 +315,7 @@ mod tests {
         let mut c = Canvas::grey(vec![0u8; w * h], w, h, Vec::new(), Vec::new());
         let quad = [10.0, 20.0, 40.0, 20.0, 40.0, 40.0, 10.0, 40.0];
         let top = [14.0, 14.0, 44.0, 14.0, 44.0, 34.0, 14.0, 34.0];
-        draw(&mut c, &[Overlay { id: 7, corners: quad, top: Some(top) }], 1.0);
+        draw(&mut c, &[Overlay { id: 7, corners: quad, top: Some(top) }], 1.0, 1.0);
         let at = |x: usize, y: usize| (c.y[y * w + x], c.u[(y / 2) * w.div_ceil(2) + x / 2], c.v[(y / 2) * w.div_ceil(2) + x / 2]);
         assert_eq!(at(25, 40), (outline().0, outline().1, outline().2), "bottom edge is the outline colour");
         assert_eq!(at(14, 25).0, top_face().0, "far face drawn");
@@ -315,11 +335,52 @@ mod tests {
             corners: vec![[20.0, 20.0], [60.0, 20.0], [20.0, 60.0], [60.0, 60.0]],
             marker_quads: vec![[30.0, 30.0, 50.0, 30.0, 50.0, 50.0, 30.0, 50.0]],
         };
-        draw_board(&mut c, &board, 1.0);
+        draw_board(&mut c, &board, 1.0, 1.0);
         let at = |x: usize, y: usize| (c.y[y * w + x], c.u[(y / 2) * w.div_ceil(2) + x / 2], c.v[(y / 2) * w.div_ceil(2) + x / 2]);
         assert_eq!(at(20, 20), (centre().0, centre().1, centre().2), "corner 0 gets yellow crosshair");
         assert_eq!(at(60, 20), (outline().0, outline().1, outline().2), "valid corners get green dots");
         assert_ne!(at(40, 20), (0, 128, 128), "grid line connects adjacent corners 0 and 1");
         assert_eq!(at(40, 30), (pillar().0, pillar().1, pillar().2), "marker quad outline is drawn");
+    }
+
+    #[test]
+    fn scales_x_and_y_independently_for_1280x720_onto_640x400() {
+        // ISP output 1 is 640x400 while a 1280x720 full frame has aspect ratio 16:9:
+        // scale_x = 640 / 1280 = 0.5, scale_y = 400 / 720 = 0.5555...
+        let (w, h) = (640usize, 400usize);
+        let scale_x = w as f64 / 1280.0;
+        let scale_y = h as f64 / 720.0;
+
+        // Tag box at full-frame x in [400, 600], y in [540, 630] -> canvas x in [200, 300], y in [300, 350].
+        // Uniform scale (0.5) would wrongly put y at [270, 315].
+        let mut c = Canvas::grey(vec![0u8; w * h], w, h, Vec::new(), Vec::new());
+        let quad = [400.0, 540.0, 600.0, 540.0, 600.0, 630.0, 400.0, 630.0];
+        draw(&mut c, &[Overlay { id: 1, corners: quad, top: None }], scale_x, scale_y);
+        assert_eq!(c.y[350 * w + 250], outline().0, "bottom edge lands at y=630*(400/720)=350");
+        assert_eq!(c.y[315 * w + 250], 0, "uniform-scale y=315 stays untouched");
+
+        // Board corner at full-frame (400, 540) -> canvas (200, 300), not (200, 270).
+        let mut bc = Canvas::grey(vec![0u8; w * h], w, h, Vec::new(), Vec::new());
+        let board = BoardOverlay {
+            valid: true,
+            inner_cols: 1,
+            inner_rows: 1,
+            ids: vec![0],
+            corners: vec![[400.0, 540.0]],
+            marker_quads: vec![[400.0, 540.0, 600.0, 540.0, 600.0, 630.0, 400.0, 630.0]],
+        };
+        draw_board(&mut bc, &board, scale_x, scale_y);
+        assert_eq!(bc.y[300 * w + 200], centre().0, "board corner 0 lands at y=300");
+        assert_eq!(bc.y[350 * w + 250], pillar().0, "marker quad bottom lands at y=350");
+        assert_eq!(bc.y[270 * w + 200], 0, "uniform-scale board y=270 stays untouched");
+
+        // 90-degree rotation swaps axes: full_width=720, full_height=1280 onto canvas 400x640.
+        let (rw, rh) = (400usize, 640usize);
+        let r_scale_x = rw as f64 / 720.0;
+        let r_scale_y = rh as f64 / 1280.0;
+        let mut rc = Canvas::grey(vec![0u8; rw * rh], rw, rh, Vec::new(), Vec::new());
+        let rquad = [540.0, 400.0, 630.0, 400.0, 630.0, 600.0, 540.0, 600.0];
+        draw(&mut rc, &[Overlay { id: 2, corners: rquad, top: None }], r_scale_x, r_scale_y);
+        assert_eq!(rc.y[250 * rw + 350], outline().0, "rotated right edge lands at x=630*(400/720)=350, y=500*0.5=250");
     }
 }

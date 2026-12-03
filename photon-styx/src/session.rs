@@ -200,6 +200,7 @@ struct Job {
     board_overlay: Option<BoardOverlay>,
     draw: bool,
     full_width: usize,
+    full_height: usize,
     rotation: Rotation,
 }
 
@@ -542,13 +543,14 @@ impl Processed {
             // The frame's buffer goes back to the service before rotation, drawing and encoding.
             drop(job.frame);
             let (width, height) = rotate_plane(&src_luma, raw_w, raw_h, job.rotation, &mut luma);
-            let scale = width as f64 / job.full_width.max(1) as f64;
+            let scale_x = width as f64 / job.full_width.max(1) as f64;
+            let scale_y = height as f64 / job.full_height.max(1) as f64;
             let mut canvas = Canvas::grey(std::mem::take(&mut luma), width, height, std::mem::take(&mut u), std::mem::take(&mut v));
             if job.draw {
-                overlay::draw(&mut canvas, &job.overlays, scale);
+                overlay::draw(&mut canvas, &job.overlays, scale_x, scale_y);
             }
             if let Some(board_overlay) = &job.board_overlay {
-                overlay::draw_board(&mut canvas, board_overlay, scale);
+                overlay::draw_board(&mut canvas, board_overlay, scale_x, scale_y);
             }
             let (cw, _) = Canvas::chroma_size(width, height);
             let input = PlanarInput::I420 {
@@ -1352,6 +1354,7 @@ impl Session {
                 board_overlay: capture.last_board_overlay.clone(),
                 draw: capture.draw,
                 full_width: rot_w,
+                full_height: rot_h,
                 rotation,
             });
         }

@@ -261,8 +261,8 @@ const getUniqueVideoFormatsByResolution = (): VideoFormat[] => {
     if (!skip) {
       const calib = useCameraSettingsStore().getCalibrationCoeffs(format.resolution);
 
-      // minPixelCount is the multiplied area of a 640x480 (the minimum for proper calibration) resolution
-      const minPixelCount = 640 * 480;
+      // minPixelCount is the multiplied area of a 640x400 (the minimum for proper calibration) resolution
+      const minPixelCount = 640 * 400;
       const resArea = format.resolution.width * format.resolution.height;
 
       if (calib !== undefined) {

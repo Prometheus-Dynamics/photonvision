@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class StyxCamerasTest {
@@ -46,5 +47,41 @@ class StyxCamerasTest {
     @Test
     void noNamesNoMatch() {
         assertNull(StyxCameras.resolve(LIBCAMERA, List.of()));
+    }
+
+    @Test
+    void parseLemnosDescribeHeaderExtractsUppercaseDriver() {
+        assertEquals("OV9782", StyxCameras.parseLemnosDescribeDriver("cam0-sensor (ov9782)"));
+        assertEquals("IMX219", StyxCameras.parseLemnosDescribeDriver("  cam1-sensor (imx219)  "));
+        assertNull(StyxCameras.parseLemnosDescribeDriver("error: no such device"));
+        assertNull(StyxCameras.parseLemnosDescribeDriver(""));
+        assertNull(StyxCameras.parseLemnosDescribeDriver(null));
+    }
+
+    @Test
+    void friendlyNamesResolvesSingleAndDuplicateLemnosSensors() {
+        Map<String, String> single =
+                StyxCameras.friendlyNames(
+                        List.of("lemnos:cam0-sensor", STYX),
+                        dev -> dev.equals("cam0-sensor") ? "ov9782" : null);
+        assertEquals("OV9782", single.get("lemnos:cam0-sensor"));
+        assertEquals(STYX, single.get(STYX));
+
+        Map<String, String> dualSame =
+                StyxCameras.friendlyNames(
+                        List.of("lemnos:cam0-sensor", "lemnos:cam1-sensor"), dev -> "ov9782");
+        assertEquals("OV9782 (cam0)", dualSame.get("lemnos:cam0-sensor"));
+        assertEquals("OV9782 (cam1)", dualSame.get("lemnos:cam1-sensor"));
+
+        Map<String, String> dualDifferent =
+                StyxCameras.friendlyNames(
+                        List.of("lemnos:cam0-sensor", "lemnos:cam1-sensor"),
+                        dev -> dev.equals("cam0-sensor") ? "ov9782" : "imx219");
+        assertEquals("OV9782", dualDifferent.get("lemnos:cam0-sensor"));
+        assertEquals("IMX219", dualDifferent.get("lemnos:cam1-sensor"));
+
+        Map<String, String> unavailable =
+                StyxCameras.friendlyNames(List.of("lemnos:cam0-sensor"), dev -> null);
+        assertEquals("lemnos:cam0-sensor", unavailable.get("lemnos:cam0-sensor"));
     }
 }

@@ -18,6 +18,7 @@
 package org.photonvision.vision.calibration;
 
 import io.avaje.jsonb.Json;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.opencv.core.Mat;
@@ -298,31 +299,46 @@ public class CameraCalibrationCoefficients implements Releasable {
         int boardWidth = (int) calobjectSize.width;
         int boardHeight = (int) calobjectSize.height;
 
-        List<MrCalObservation> observationData =
-                observations.stream()
-                        .map(
-                                observation -> {
-                                    if (observation.locationInImageSpace.size() != observation.cornersUsed.length) {
-                                        throw new RuntimeException(
-                                                "Length mismatch! Got "
-                                                        + observation.locationInImageSpace.size()
-                                                        + " corners but "
-                                                        + observation.cornersUsed.length
-                                                        + " used flags");
-                                    }
+        List<MrCalObservation> observationData = new ArrayList<>(observations.size());
+        List<Pose3d> filteredRtCamRef = new ArrayList<>(observations.size());
+        int frameCount = Math.min(observations.size(), optimizationInputs.rt_cam_ref.size());
+        for (int i = 0; i < frameCount; i++) {
+            var observation = observations.get(i);
+            if (observation.locationInImageSpace.size() != observation.cornersUsed.length) {
+                throw new RuntimeException(
+                        "Length mismatch! Got "
+                                + observation.locationInImageSpace.size()
+                                + " corners but "
+                                + observation.cornersUsed.length
+                                + " used flags");
+            }
 
-                                    var corners = observation.locationInImageSpace.toArray(new Point[0]);
-                                    var levels = new float[observation.cornersUsed.length];
+            var corners = observation.locationInImageSpace.toArray(new Point[0]);
+            var levels = new float[observation.cornersUsed.length];
+            int usedCount = 0;
 
-                                    for (int corner = 0; corner < observation.cornersUsed.length; corner++) {
-                                        levels[corner] = observation.cornersUsed[corner] ? 0.0f : -1.0f;
-                                    }
+            for (int corner = 0; corner < observation.cornersUsed.length; corner++) {
+                if (observation.cornersUsed[corner]) {
+                    levels[corner] = 0.0f;
+                    usedCount++;
+                } else {
+                    levels[corner] = -1.0f;
+                }
+            }
 
-                                    var ids = observation.cornerIds;
+            // Skip dropped/under-constrained views (< 4 inlier corners) so mrcal's Hessian J^T J
+            // never gets rank-deficient 6-DOF pose columns and fails Eigen factorization.
+            if (usedCount < 4) {
+                continue;
+            }
 
-                                    return new MrCalObservation(corners, levels, ids);
-                                })
-                        .toList();
+            observationData.add(new MrCalObservation(corners, levels, observation.cornerIds));
+            filteredRtCamRef.add(optimizationInputs.rt_cam_ref.get(i));
+        }
+        if (observationData.isEmpty()) {
+            logger.error("Cannot compute uncertainty without any valid board observations");
+            throw new RuntimeException("Cannot compute uncertainty without any valid board observations");
+        }
 
         double warpX, warpY;
         if (calobjectWarp == null || calobjectWarp.length != 2) {
@@ -358,7 +374,7 @@ public class CameraCalibrationCoefficients implements Releasable {
                 MrCalJNI.computeUncertainty(
                         observationData,
                         mrcalIntrinsics,
-                        optimizationInputs.rt_cam_ref,
+                        filteredRtCamRef,
                         boardWidth,
                         boardHeight,
                         calobjectSpacing,

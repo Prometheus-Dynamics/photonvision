@@ -624,3 +624,49 @@ fn solve_populates_poses_object_points_and_reprojection_errors() {
         );
     }
 }
+
+#[test]
+fn fisheye_solve_trims_gross_outlier_corners_and_preserves_view_indexing() {
+    let board = chessboard(8, 8);
+    let cam = camera(LensModel::Fisheye);
+    let mut views = projected_views(&board, &cam, &poses());
+
+    // Corrupt 3 corners per view in views 0..4 with 150-220 px stray detections,
+    // and heavily corrupt view 9 so it falls below MIN_CHARUCO_CORNERS and gets dropped.
+    for v_idx in 0..4 {
+        for c_idx in [0, 12, 35] {
+            views[v_idx].corners[c_idx].u += 175.0;
+            views[v_idx].corners[c_idx].v -= 140.0;
+        }
+    }
+    for (c_idx, corner) in views[9].corners.iter_mut().enumerate() {
+        if c_idx >= 5 {
+            corner.u += 210.0;
+            corner.v += 160.0;
+        }
+    }
+
+    let solved = solve(&board, LensModel::Fisheye, &views).expect("trimmed fisheye solves");
+    assert_eq!(solved.poses.len(), views.len());
+    assert_eq!(solved.view_rms.len(), views.len());
+    assert_eq!(solved.object_points.len(), views.len());
+    assert_eq!(solved.reprojection_errors.len(), views.len());
+    assert!(solved.rms < 0.5, "expected sub-pixel inlier rms, got {}", solved.rms);
+
+    let fx_err = (solved.fx - cam.intrinsics.fx).abs() / cam.intrinsics.fx;
+    let fy_err = (solved.fy - cam.intrinsics.fy).abs() / cam.intrinsics.fy;
+    assert!(
+        fx_err < 0.02 && fy_err < 0.02,
+        "expected fx/fy within 2% of ({}, {}), got ({}, {})",
+        cam.intrinsics.fx,
+        cam.intrinsics.fy,
+        solved.fx,
+        solved.fy
+    );
+    for v in 0..views.len() {
+        assert!(solved.poses[v].iter().all(|x| x.is_finite()));
+        assert!(solved.view_rms[v].is_finite());
+        assert_eq!(solved.object_points[v].len(), views[v].ids.len());
+        assert_eq!(solved.reprojection_errors[v].len(), views[v].ids.len());
+    }
+}

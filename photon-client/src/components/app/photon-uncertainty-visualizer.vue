@@ -232,7 +232,14 @@ onMounted(async () => {
     return;
   }
 
-  plotly = await import("plotly.js-dist-min");
+  try {
+    plotly = await import("plotly.js-dist-min");
+  } catch (err) {
+    console.error("Failed to load plotly module:", err);
+    error.value = "Failed to load uncertainty chart module. If PhotonVision was updated, please reload this page.";
+    isLoading.value = false;
+    return;
+  }
 
   await fetchUncertaintyData();
 

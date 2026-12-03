@@ -30,6 +30,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import javax.imageio.ImageIO;
@@ -1264,32 +1265,36 @@ public class RequestHandler {
         ctx.json(snapshots);
     }
 
+    @Json
+    record CalibSnapshotEntry(byte[] snapshotData, String snapshotFilename) {}
+
     public static void onCameraCalibImagesRequest(Context ctx) {
         try {
-            Map<String, Map<String, ArrayList<Map<String, Object>>>> snapshots = new HashMap<>();
+            Map<String, Map<String, List<CalibSnapshotEntry>>> snapshots = new HashMap<>();
 
             var cameraDirs = ConfigProvider.getInstance().getCalibDir().toFile().listFiles();
             if (cameraDirs != null) {
-                var camData = new HashMap<String, ArrayList<Map<String, Object>>>();
                 for (var cameraDir : cameraDirs) {
-                    var resolutionDirs = cameraDir.listFiles();
+                    if (!cameraDir.isDirectory()) continue;
+                    var camData = new HashMap<String, List<CalibSnapshotEntry>>();
+                    var imgsSubdir = new File(cameraDir, "imgs");
+                    var resolutionParent = imgsSubdir.isDirectory() ? imgsSubdir : cameraDir;
+                    var resolutionDirs = resolutionParent.listFiles();
                     if (resolutionDirs == null) continue;
                     for (var resolutionDir : resolutionDirs) {
+                        if (!resolutionDir.isDirectory()) continue;
                         var calibImages = resolutionDir.listFiles();
                         if (calibImages == null) continue;
-                        var resolutionImages = new ArrayList<Map<String, Object>>();
+                        var resolutionImages = new ArrayList<CalibSnapshotEntry>();
                         for (var calibImg : calibImages) {
-                            var snapshotData = new HashMap<String, Object>();
-
+                            if (!calibImg.isFile()) continue;
                             var bufferedImage = ImageIO.read(calibImg);
+                            if (bufferedImage == null) continue;
                             var buffer = new ByteArrayOutputStream();
                             ImageIO.write(bufferedImage, "png", buffer);
                             byte[] data = buffer.toByteArray();
 
-                            snapshotData.put("snapshotData", data);
-                            snapshotData.put("snapshotFilename", calibImg.getName());
-
-                            resolutionImages.add(snapshotData);
+                            resolutionImages.add(new CalibSnapshotEntry(data, calibImg.getName()));
                         }
                         camData.put(resolutionDir.getName(), resolutionImages);
                     }
@@ -1300,7 +1305,7 @@ public class RequestHandler {
             }
 
             ctx.contentType("application/json");
-            ctx.json(snapshots);
+            ctx.json(snapshots, Types.mapOf(Types.mapOf(Types.listOf(CalibSnapshotEntry.class))));
         } catch (Exception e) {
             ctx.status(500);
             ctx.result("An error occurred while getting calib data");

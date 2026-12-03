@@ -377,17 +377,12 @@ const uniqueVideoResolutionIndex = ref(getUniqueVideoResolutionStrings()?.[0]?.v
 // Use a watchEffect so the value is populated/reacts when the stores become available or update.
 // This avoids trying to index into an array that may be empty during page reload.
 watchEffect(() => {
-  const names = useCameraSettingsStore().currentCameraSettings.validVideoFormats.map((f) =>
-    getResolutionString(f.resolution)
-  );
-  const currentFormatIndex = useCameraSettingsStore().currentVideoFormat?.index ?? 0;
-  // Checks if the current resolution is present in the list of valid formats, if not defaults to the last index (which is usually the highest resolution)
-  const currentIndex =
-    getUniqueVideoResolutionStrings()
-      .map((x) => x.name)
-      .find((n) => n === names[currentFormatIndex]) !== undefined
-      ? currentFormatIndex
-      : names.length - 1;
+  const uniqueFormats = getUniqueVideoResolutionStrings();
+  const currentRes = useCameraSettingsStore().currentVideoFormat?.resolution;
+  const currentResName = currentRes ? getResolutionString(currentRes) : undefined;
+  const matched =
+    currentResName !== undefined ? uniqueFormats.find((x) => x.name === currentResName) : undefined;
+  const currentIndex = matched ? matched.value : (uniqueFormats[0]?.value ?? 0);
   useStateStore().calibrationData.videoFormatIndex = currentIndex;
   uniqueVideoResolutionIndex.value = currentIndex;
 });

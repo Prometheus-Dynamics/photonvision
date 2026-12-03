@@ -157,9 +157,23 @@ export const useSettingsStore = defineStore("settings", {
       }
     },
     updateGeneralSettingsFromWebsocket(data: WebsocketSettingsUpdate) {
+      const prevVersion = this.general.version;
+      const prevImageVersion = this.general.imageVersion;
+      const nextVersion = data.general.version || undefined;
+      const nextImageVersion = data.general.imageVersion || undefined;
+      if (
+        (prevVersion !== undefined && nextVersion !== undefined && prevVersion !== nextVersion) ||
+        (prevImageVersion !== undefined && nextImageVersion !== undefined && prevImageVersion !== nextImageVersion)
+      ) {
+        if (typeof window !== "undefined") {
+          window.location.reload();
+        }
+        return;
+      }
+
       this.general = {
-        version: data.general.version || undefined,
-        imageVersion: data.general.imageVersion || undefined,
+        version: nextVersion,
+        imageVersion: nextImageVersion,
         hardwareModel: data.general.hardwareModel || undefined,
         hardwarePlatform: data.general.hardwarePlatform || undefined,
         wpilibArch: data.general.wpilibArch || undefined,

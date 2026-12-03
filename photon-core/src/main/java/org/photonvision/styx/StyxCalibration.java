@@ -309,7 +309,17 @@ public final class StyxCalibration {
             }
 
             boolean[] used = new boolean[n];
-            Arrays.fill(used, true);
+            // Mark gross outlier corners rejected by iterative trimming as unused so UI mean error,
+            // outlier counts, annotated previews, and mrcal uncertainty plots exclude them.
+            boolean markOutliers = solved.rms() < 2.0 && reprojErrs.size() == n;
+            for (int i = 0; i < n; i++) {
+                if (markOutliers) {
+                    Point err = reprojErrs.get(i);
+                    used[i] = Math.hypot(err.x, err.y) <= 5.0;
+                } else {
+                    used[i] = true;
+                }
+            }
 
             String snapshotName = "img" + v + ".jpg";
             Path imagePath = null;

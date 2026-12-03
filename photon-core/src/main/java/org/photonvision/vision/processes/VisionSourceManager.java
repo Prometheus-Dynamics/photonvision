@@ -30,6 +30,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -51,6 +52,7 @@ import org.photonvision.common.logging.Logger;
 import org.photonvision.common.util.TimedTaskManager;
 import org.photonvision.raspi.LibCameraJNI;
 import org.photonvision.styx.StyxBackend;
+import org.photonvision.styx.StyxCameras;
 import org.photonvision.styx.StyxJNI;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.camera.CameraType;
@@ -217,6 +219,41 @@ public class VisionSourceManager implements AutoCloseable {
                         "Duplicate camera type & path for config " + config.uniqueName + " -- not overwriting");
             } else {
                 deserializedConfigs.put(config.uniqueName, config);
+            }
+        }
+
+        // 1b. Migrate legacy Lemnos CSI camera configs that saved the raw "lemnos:<dev>" id as
+        // baseName (and default nickname) to the friendly sensor name (e.g. "OV9782") while keeping
+        // path/uniquePath unchanged so existing calibrations and default_calibrations/ still match.
+        if (StyxBackend.enabled()) {
+            List<String> legacyPaths =
+                    deserializedConfigs.values().stream()
+                            .map(c -> c.matchedCameraInfo)
+                            .filter(PVCameraInfo.PVCSICameraInfo.class::isInstance)
+                            .map(PVCameraInfo.PVCSICameraInfo.class::cast)
+                            .filter(
+                                    csi ->
+                                            csi.path.startsWith(BOARD_CAMERA_PREFIX)
+                                                    && csi.baseName.equals(csi.path))
+                            .map(csi -> csi.path)
+                            .toList();
+            if (!legacyPaths.isEmpty()) {
+                List<String> lookupNames = new ArrayList<>(styxCameraNames());
+                for (String path : legacyPaths) {
+                    if (!lookupNames.contains(path)) {
+                        lookupNames.add(path);
+                    }
+                }
+                Map<String, String> friendly = resolveStyxFriendlyNames(lookupNames);
+                boolean migrated = false;
+                for (var config : deserializedConfigs.values()) {
+                    if (migrateLegacyBoardCameraConfig(config, friendly)) {
+                        migrated = true;
+                    }
+                }
+                if (migrated) {
+                    ConfigProvider.getInstance().requestSave();
+                }
             }
         }
 
@@ -396,10 +433,13 @@ public class VisionSourceManager implements AutoCloseable {
                 .forEach(cameraInfos::add);
         if (StyxBackend.enabled()) {
             // Styx backend: the CSI cameras Styx finds (no libcamera), and no cscore duplicates of
-            // the sensor's own V4L2 nodes.
+            // the sensor's own V4L2 nodes. Keep uniquePath as the stable Styx id ("lemnos:cam0-sensor")
+            // while showing the friendly sensor driver name (e.g. "OV9782") as baseName.
             cameraInfos.removeIf(c -> c.name().contains("rp1-cfe") || c.name().contains("pisp"));
-            for (String name : styxCameraNames()) {
-                cameraInfos.add(PVCameraInfo.fromCSICameraInfo(name, name));
+            List<String> names = styxCameraNames();
+            Map<String, String> friendly = resolveStyxFriendlyNames(names);
+            for (String name : names) {
+                cameraInfos.add(PVCameraInfo.fromCSICameraInfo(name, friendly.getOrDefault(name, name)));
             }
         } else if (LoadJNI.hasLoaded(JNITypes.LIBCAMERA)) {
             // find all CSI cameras (Raspberry Pi cameras)
@@ -490,6 +530,45 @@ public class VisionSourceManager implements AutoCloseable {
             logger.error("Could not list Styx cameras", e);
             return List.of();
         }
+    }
+
+    /** Resolves friendly display names for Styx cameras. Overridable for tests. */
+    protected Map<String, String> resolveStyxFriendlyNames(List<String> styxNames) {
+        return StyxCameras.friendlyNames(styxNames);
+    }
+
+    /**
+     * Migrates a saved {@link CameraConfiguration} whose {@code matchedCameraInfo} stored the raw
+     * {@code lemnos:<dev>} id as its {@code baseName} to the resolved friendly sensor name (e.g.
+     * {@code "OV9782"}). Keeps {@code path} / {@code uniquePath} intact and preserves any
+     * user-customized {@code nickname}.
+     */
+    static boolean migrateLegacyBoardCameraConfig(
+            CameraConfiguration config, Map<String, String> friendlyNames) {
+        if (config == null
+                || !(config.matchedCameraInfo instanceof PVCameraInfo.PVCSICameraInfo csi)
+                || !csi.path.startsWith(BOARD_CAMERA_PREFIX)
+                || !csi.baseName.equals(csi.path)) {
+            return false;
+        }
+        String resolved = friendlyNames.get(csi.path);
+        if (resolved == null || resolved.isEmpty() || resolved.equals(csi.baseName)) {
+            return false;
+        }
+        PVCameraInfo updated = PVCameraInfo.fromCSICameraInfo(csi.path, resolved);
+        config.matchedCameraInfo = updated;
+        if (csi.path.equals(config.nickname) || csi.humanReadableName().equals(config.nickname)) {
+            config.nickname = updated.humanReadableName();
+        }
+        logger.info(
+                "Migrated camera "
+                        + csi.path
+                        + " display name to "
+                        + resolved
+                        + " (nickname="
+                        + config.nickname
+                        + ")");
+        return true;
     }
 
     /** Log the differences between two PVCameraInfo objects. */

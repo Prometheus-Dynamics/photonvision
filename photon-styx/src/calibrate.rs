@@ -8,8 +8,8 @@
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibrationConfig, LensModel, PixelCoordinate,
-    Point2, Point3, Se3Transform, calibrate_camera, project_camera_point, rodrigues_to_matrix,
-    transform_point,
+    Point2, Point3, RodriguesVector, Se3Transform, Translation3, calibrate_camera,
+    project_camera_point, rodrigues_to_matrix, transform_point,
 };
 use eidos_core::FrameLease;
 use eidos_detectors::calibration_target::{
@@ -326,7 +326,211 @@ pub struct Solve {
     pub reprojection_errors: Vec<Vec<[f64; 2]>>,
 }
 
+/// Iterative outlier-corner reprojection thresholds (pixels) used when an initial solve has high
+/// RMS error (e.g., from occasional false-positive ChArUco corners or motion-blurred frames).
+const OUTLIER_TRIM_TRIGGER_RMS_PX: f64 = 2.0;
+const OUTLIER_TRIM_THRESHOLDS_PX: [f64; 3] = [15.0, 6.0, 3.5];
+const OUTLIER_TRIM_MIN_INPUT_VIEWS: usize = 5;
+const OUTLIER_TRIM_MIN_SURVIVING_VIEWS: usize = 4;
+
+fn pose_to_se3(rotation: RodriguesVector, translation: Translation3) -> Se3Transform {
+    Se3Transform {
+        rotation: rodrigues_to_matrix(rotation),
+        translation,
+    }
+}
+
+fn is_valid_fit(fit: &eidos_calibration::CameraCalibrationFit) -> bool {
+    fit.rms.is_finite()
+        && fit.calibration.intrinsics.fx.is_finite()
+        && fit.calibration.intrinsics.fy.is_finite()
+        && fit.calibration.intrinsics.cx.is_finite()
+        && fit.calibration.intrinsics.cy.is_finite()
+        && fit.calibration.intrinsics.fx > 0.0
+        && fit.calibration.intrinsics.fy > 0.0
+}
+
+/// Computes `(min_u, max_u, min_v, max_v)` across all observed corners.
+fn observed_bounds(views: &[View]) -> (f64, f64, f64, f64) {
+    let mut min_u = f64::INFINITY;
+    let mut max_u = f64::NEG_INFINITY;
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    for v in views {
+        for c in &v.corners {
+            if c.u.is_finite() && c.v.is_finite() {
+                min_u = min_u.min(c.u);
+                max_u = max_u.max(c.u);
+                min_v = min_v.min(c.v);
+                max_v = max_v.max(c.v);
+            }
+        }
+    }
+    (min_u, max_u, min_v, max_v)
+}
+
+/// Physical sanity check on solved intrinsics: near-square pixels (`0.75 <= fx/fy <= 1.33`) and
+/// principal point inside the observed image span (with generous 25% margin). Prevents accepting a
+/// degenerate fisheye local minimum (e.g. `fx/fy = 1.7, cy = -548`) over a clean physical fit.
+fn is_sane_fit(
+    fit: &eidos_calibration::CameraCalibrationFit,
+    bounds: (f64, f64, f64, f64),
+) -> bool {
+    if !is_valid_fit(fit) {
+        return false;
+    }
+    let i = fit.calibration.intrinsics;
+    let aspect = i.fx / i.fy;
+    if !(0.75..=1.33).contains(&aspect) {
+        return false;
+    }
+    let (min_u, max_u, min_v, max_v) = bounds;
+    if min_u.is_finite() && max_u > min_u && min_v.is_finite() && max_v > min_v {
+        let span_u = (max_u - min_u).max(100.0);
+        let span_v = (max_v - min_v).max(100.0);
+        if i.cx < min_u - 0.25 * span_u || i.cx > max_u + 0.25 * span_u {
+            return false;
+        }
+        if i.cy < min_v - 0.25 * span_v || i.cy > max_v + 0.25 * span_v {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_better_fit(
+    candidate: &eidos_calibration::CameraCalibrationFit,
+    current: &eidos_calibration::CameraCalibrationFit,
+    bounds: (f64, f64, f64, f64),
+) -> bool {
+    if !is_valid_fit(candidate) {
+        return false;
+    }
+    let cand_sane = is_sane_fit(candidate, bounds);
+    let curr_sane = is_sane_fit(current, bounds);
+    if cand_sane != curr_sane {
+        if cand_sane {
+            return true;
+        }
+        return current.rms > 25.0 && candidate.rms < current.rms;
+    }
+    if candidate.converged && !current.converged && candidate.rms < current.rms + 1.5 {
+        return true;
+    }
+    if !candidate.converged && current.converged && candidate.rms >= current.rms * 0.5 {
+        return false;
+    }
+    candidate.rms < current.rms
+}
+
+fn corner_errors_for_active(
+    views: &[View],
+    object_points: &[Vec<[f64; 3]>],
+    active: &[usize],
+    fit: &eidos_calibration::CameraCalibrationFit,
+) -> Vec<Vec<Option<f64>>> {
+    let mut out = Vec::with_capacity(active.len());
+    for (pos, &orig_idx) in active.iter().enumerate() {
+        let orig_view = &views[orig_idx];
+        let orig_obj = &object_points[orig_idx];
+        let Some(&pose) = fit.poses.get(pos) else {
+            out.push(vec![None; orig_view.corners.len()]);
+            continue;
+        };
+        let se3 = pose_to_se3(pose.rotation, pose.translation);
+        let mut errs = Vec::with_capacity(orig_view.corners.len());
+        for (&obj, &pixel) in orig_obj.iter().zip(&orig_view.corners) {
+            let cam_pt = transform_point(
+                &se3,
+                Point3 {
+                    x: obj[0],
+                    y: obj[1],
+                    z: obj[2],
+                },
+            );
+            let err = project_camera_point(cam_pt, fit.calibration).and_then(|proj| {
+                let d = ((pixel.u - proj.u).powi(2) + (pixel.v - proj.v).powi(2)).sqrt();
+                d.is_finite().then_some(d)
+            });
+            errs.push(err);
+        }
+        out.push(errs);
+    }
+    out
+}
+
+fn build_filtered_subset(
+    views: &[View],
+    object_points: &[Vec<[f64; 3]>],
+    active: &[usize],
+    active_errors: &[Vec<Option<f64>>],
+    thresh_px: f64,
+) -> (Vec<usize>, Vec<(usize, Vec<bool>)>, Vec<CalibrationView>) {
+    let mut next_active = Vec::with_capacity(active.len());
+    let mut next_selection = Vec::with_capacity(active.len());
+    let mut sub_views = Vec::with_capacity(active.len());
+
+    for (pos, &orig_idx) in active.iter().enumerate() {
+        let orig_view = &views[orig_idx];
+        let orig_obj = &object_points[orig_idx];
+        let errs = &active_errors[pos];
+        let mut mask = vec![false; orig_view.corners.len()];
+        let mut kept_pairs = Vec::with_capacity(orig_view.corners.len());
+
+        for (c_idx, ((&obj, &pixel), &err)) in orig_obj
+            .iter()
+            .zip(&orig_view.corners)
+            .zip(errs)
+            .enumerate()
+        {
+            if let Some(d) = err
+                && d <= thresh_px
+            {
+                mask[c_idx] = true;
+                kept_pairs.push(CalibrationPointPair {
+                    object: Point2 {
+                        x: obj[0],
+                        y: obj[1],
+                    },
+                    image: Point2 {
+                        x: pixel.u,
+                        y: pixel.v,
+                    },
+                });
+            }
+        }
+
+        let min_view_corners = MIN_CHARUCO_CORNERS.min(orig_view.corners.len()).max(4);
+        if kept_pairs.len() >= min_view_corners {
+            next_active.push(orig_idx);
+            next_selection.push((orig_idx, mask));
+            sub_views.push(CalibrationView::new(kept_pairs));
+        }
+    }
+
+    (next_active, next_selection, sub_views)
+}
+
+fn median_f64(values: &mut [f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    let mid = values.len() / 2;
+    Some(if values.len() % 2 == 1 {
+        values[mid]
+    } else {
+        0.5 * (values[mid - 1] + values[mid])
+    })
+}
+
 /// Solve the camera from the views of `board` (corner ids map to board points).
+///
+/// If the initial fit has high reprojection error (`> 2.0 px`) and enough views are present, runs
+/// iterative outlier-corner trimming (`15 -> 6 -> 3.5 px`, dropping views with too few remaining
+/// inliers) so stray corners cannot drag fisheye/pinhole intrinsics into a bogus local minimum.
+/// Returned per-view arrays (`view_rms`, `poses`, `object_points`, `reprojection_errors`) always
+/// stay 1:1 with the input `views`.
 pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, String> {
     let mut calibration_views = Vec::with_capacity(views.len());
     let mut object_points = Vec::with_capacity(views.len());
@@ -356,21 +560,166 @@ pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, St
         object_points.push(view_obj);
         calibration_views.push(CalibrationView::new(points));
     }
-    let fit = calibrate_camera(
-        &calibration_views,
-        CameraCalibrationConfig {
-            lens_model: lens,
-            ..CameraCalibrationConfig::default()
-        },
-    )
-    .map_err(|e| format!("calibration failed: {e:?}"))?;
+    let cfg = CameraCalibrationConfig {
+        lens_model: lens,
+        ..CameraCalibrationConfig::default()
+    };
+    let mut best_fit = calibrate_camera(&calibration_views, cfg)
+        .map_err(|e| format!("calibration failed: {e:?}"))?;
+    let mut best_active: Vec<usize> = (0..views.len()).collect();
+    let mut latest_poses = best_fit.poses.clone();
 
-    let mut poses = Vec::with_capacity(fit.poses.len());
+    let bounds = observed_bounds(views);
+    let needs_trim = views.len() >= OUTLIER_TRIM_MIN_INPUT_VIEWS
+        && (!best_fit.rms.is_finite()
+            || best_fit.rms > OUTLIER_TRIM_TRIGGER_RMS_PX
+            || !best_fit.converged
+            || !is_sane_fit(&best_fit, bounds));
+
+    if needs_trim {
+        let mut prev_selection: Vec<(usize, Vec<bool>)> = (0..views.len())
+            .map(|v| (v, vec![true; views[v].corners.len()]))
+            .collect();
+
+        // Stage 1: If gross outliers dragged the initial solve off-track (high RMS, non-converged,
+        // or unphysical intrinsics), peel off the worst-RMS views and tail corners adaptively so
+        // the solver snaps into the true physical basin before fixed-threshold trimming.
+        for _ in 0..4 {
+            if is_sane_fit(&best_fit, bounds)
+                && best_fit.converged
+                && best_fit.rms <= OUTLIER_TRIM_TRIGGER_RMS_PX
+            {
+                break;
+            }
+            let needs_view_rescue = !is_sane_fit(&best_fit, bounds)
+                || !best_fit.converged
+                || best_fit.rms > 5.0;
+            if !needs_view_rescue {
+                break;
+            }
+            let active_errors =
+                corner_errors_for_active(views, &object_points, &best_active, &best_fit);
+            let mut all_errs: Vec<f64> = active_errors
+                .iter()
+                .flat_map(|v| v.iter().copied().flatten())
+                .collect();
+            let Some(med_err) = median_f64(&mut all_errs) else {
+                break;
+            };
+            let mut order: Vec<usize> = (0..best_active.len()).collect();
+            order.sort_by(|&a, &b| {
+                let ra = best_fit.view_rms.get(a).copied().unwrap_or(f64::INFINITY);
+                let rb = best_fit.view_rms.get(b).copied().unwrap_or(f64::INFINITY);
+                ra.total_cmp(&rb)
+            });
+            let target_views = ((best_active.len() * 3) / 4)
+                .max(OUTLIER_TRIM_MIN_SURVIVING_VIEWS)
+                .min(
+                    best_active
+                        .len()
+                        .saturating_sub(1)
+                        .max(OUTLIER_TRIM_MIN_SURVIVING_VIEWS),
+                );
+            let kept_positions: Vec<usize> = order.into_iter().take(target_views).collect();
+            let subset_active: Vec<usize> = kept_positions.iter().map(|&p| best_active[p]).collect();
+            let subset_errors: Vec<Vec<Option<f64>>> =
+                kept_positions.iter().map(|&p| active_errors[p].clone()).collect();
+            let adaptive_thresh = (2.5 * med_err).max(OUTLIER_TRIM_THRESHOLDS_PX[0]);
+            let (next_active, next_selection, sub_views) = build_filtered_subset(
+                views,
+                &object_points,
+                &subset_active,
+                &subset_errors,
+                adaptive_thresh,
+            );
+            if next_active.len() < OUTLIER_TRIM_MIN_SURVIVING_VIEWS
+                || next_selection == prev_selection
+            {
+                break;
+            }
+            match calibrate_camera(&sub_views, cfg) {
+                Ok(next_fit) if is_better_fit(&next_fit, &best_fit, bounds) => {
+                    for (pos, &orig_idx) in next_active.iter().enumerate() {
+                        if let Some(&pose) = next_fit.poses.get(pos) {
+                            latest_poses[orig_idx] = pose;
+                        }
+                    }
+                    best_fit = next_fit;
+                    best_active = next_active;
+                    prev_selection = next_selection;
+                }
+                _ => break,
+            }
+        }
+
+        // Stage 2: Tightening fixed-pixel outlier trimming (15 -> 6 -> 3.5 px).
+        for &thresh_px in &OUTLIER_TRIM_THRESHOLDS_PX {
+            let active_errors =
+                corner_errors_for_active(views, &object_points, &best_active, &best_fit);
+            let (mut next_active, mut next_selection, mut sub_views) = build_filtered_subset(
+                views,
+                &object_points,
+                &best_active,
+                &active_errors,
+                thresh_px,
+            );
+            if next_active.len() < OUTLIER_TRIM_MIN_SURVIVING_VIEWS {
+                let mut all_errs: Vec<f64> = active_errors
+                    .iter()
+                    .flat_map(|v| v.iter().copied().flatten())
+                    .collect();
+                if let Some(med_err) = median_f64(&mut all_errs) {
+                    let adaptive_thresh = (2.0 * med_err).max(thresh_px);
+                    if adaptive_thresh > thresh_px {
+                        (next_active, next_selection, sub_views) = build_filtered_subset(
+                            views,
+                            &object_points,
+                            &best_active,
+                            &active_errors,
+                            adaptive_thresh,
+                        );
+                    }
+                }
+            }
+
+            if next_active.len() < OUTLIER_TRIM_MIN_SURVIVING_VIEWS {
+                break;
+            }
+            if next_selection == prev_selection {
+                continue;
+            }
+
+            match calibrate_camera(&sub_views, cfg) {
+                Ok(next_fit)
+                    if is_valid_fit(&next_fit)
+                        && (!is_sane_fit(&best_fit, bounds) || is_sane_fit(&next_fit, bounds)) =>
+                {
+                    for (pos, &orig_idx) in next_active.iter().enumerate() {
+                        if let Some(&pose) = next_fit.poses.get(pos) {
+                            latest_poses[orig_idx] = pose;
+                        }
+                    }
+                    best_fit = next_fit;
+                    best_active = next_active;
+                    prev_selection = next_selection;
+                }
+                _ => break,
+            }
+        }
+    }
+
+    let mut active_pos = vec![None; views.len()];
+    for (pos, &orig_idx) in best_active.iter().enumerate() {
+        active_pos[orig_idx] = Some(pos);
+    }
+
+    let mut poses = Vec::with_capacity(views.len());
     let mut reprojection_errors = Vec::with_capacity(views.len());
+    let mut view_rms = Vec::with_capacity(views.len());
     for (view_idx, (view, obj_pts)) in views.iter().zip(&object_points).enumerate() {
-        let pose = fit
-            .poses
+        let pose = latest_poses
             .get(view_idx)
+            .copied()
             .ok_or_else(|| format!("calibration returned no pose for view {view_idx}"))?;
         poses.push([
             pose.rotation.x,
@@ -380,11 +729,9 @@ pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, St
             pose.translation.y,
             pose.translation.z,
         ]);
-        let se3 = Se3Transform {
-            rotation: rodrigues_to_matrix(pose.rotation),
-            translation: pose.translation,
-        };
+        let se3 = pose_to_se3(pose.rotation, pose.translation);
         let mut view_errs = Vec::with_capacity(view.corners.len());
+        let mut sum_sq = 0.0;
         for (&obj, &pixel) in obj_pts.iter().zip(&view.corners) {
             let cam_pt = transform_point(
                 &se3,
@@ -394,23 +741,30 @@ pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, St
                     z: obj[2],
                 },
             );
-            let err = match project_camera_point(cam_pt, fit.calibration) {
+            let err = match project_camera_point(cam_pt, best_fit.calibration) {
                 Some(proj) if proj.u.is_finite() && proj.v.is_finite() => {
                     [pixel.u - proj.u, pixel.v - proj.v]
                 }
                 _ => [0.0, 0.0],
             };
+            sum_sq += err[0] * err[0] + err[1] * err[1];
             view_errs.push(err);
         }
+        let v_rms = match active_pos[view_idx].and_then(|pos| best_fit.view_rms.get(pos).copied()) {
+            Some(rms) => rms,
+            None if !view_errs.is_empty() => (sum_sq / view_errs.len() as f64).sqrt(),
+            None => 0.0,
+        };
+        view_rms.push(v_rms);
         reprojection_errors.push(view_errs);
     }
 
-    let d = fit.calibration.distortion;
+    let d = best_fit.calibration.distortion;
     let distortion = match lens {
         LensModel::Pinhole => vec![d.k1, d.k2, d.p1, d.p2, d.k3],
         LensModel::Fisheye => vec![d.k1, d.k2, d.k3, d.k4],
     };
-    let i = fit.calibration.intrinsics;
+    let i = best_fit.calibration.intrinsics;
     Ok(Solve {
         fx: i.fx,
         fy: i.fy,
@@ -418,9 +772,9 @@ pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, St
         cy: i.cy,
         skew: i.skew,
         distortion,
-        view_rms: fit.view_rms,
-        rms: fit.rms,
-        converged: fit.converged,
+        view_rms,
+        rms: best_fit.rms,
+        converged: best_fit.converged,
         poses,
         object_points,
         reprojection_errors,

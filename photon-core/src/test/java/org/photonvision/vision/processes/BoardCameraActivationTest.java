@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.photonvision.common.configuration.CameraConfiguration;
@@ -118,5 +119,32 @@ public class BoardCameraActivationTest {
             assertFalse(VisionSourceManager.isBoardCamera(usb));
             assertFalse(VisionSourceManager.isBoardCamera(v4l2));
         }
+    }
+
+    @Test
+    public void legacyBoardCameraConfigMigratesToFriendlyNameWithoutBreakingPathOrCustomNickname() {
+        var defaultNickConfig = new CameraConfiguration(BOARD_CAM);
+        assertEquals("lemnos:cam0-sensor", defaultNickConfig.nickname);
+        assertTrue(
+                VisionSourceManager.migrateLegacyBoardCameraConfig(
+                        defaultNickConfig, Map.of("lemnos:cam0-sensor", "OV9782")));
+        assertEquals("OV9782", defaultNickConfig.matchedCameraInfo.name());
+        assertEquals("lemnos:cam0-sensor", defaultNickConfig.matchedCameraInfo.uniquePath());
+        assertEquals("OV9782", defaultNickConfig.nickname);
+        assertEquals(
+                PVCameraInfo.fromCSICameraInfo("lemnos:cam0-sensor", "OV9782"),
+                defaultNickConfig.matchedCameraInfo);
+        assertEquals(
+                "lemnos_cam0-sensor",
+                VisionSourceManager.sanitizeCameraCalibrationDirName(
+                        defaultNickConfig.matchedCameraInfo.uniquePath()));
+
+        var customNickConfig = new CameraConfiguration(BOARD_CAM);
+        customNickConfig.nickname = "FrontLeft";
+        assertTrue(
+                VisionSourceManager.migrateLegacyBoardCameraConfig(
+                        customNickConfig, Map.of("lemnos:cam0-sensor", "OV9782")));
+        assertEquals("OV9782", customNickConfig.matchedCameraInfo.name());
+        assertEquals("FrontLeft", customNickConfig.nickname);
     }
 }

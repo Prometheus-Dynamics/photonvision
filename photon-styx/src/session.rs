@@ -67,6 +67,7 @@ pub const CONTROL_AWB: i32 = 6;
 pub const CONTROL_COLOUR_TEMPERATURE: i32 = 7;
 pub const CONTROL_RED_GAIN: i32 = 8;
 pub const CONTROL_BLUE_GAIN: i32 = 9;
+pub const CONTROL_BRIGHTNESS: i32 = 10;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -756,23 +757,35 @@ pub fn writes_for(kind: i32, value: f64) -> Result<Vec<Write>, String> {
         CONTROL_FPS => vec![Write::Standard(Control::FrameRate, ControlValue::Manual(milli(value)))],
         CONTROL_AWB => {
             if value != 0.0 {
-                // Hand both gains back to styx-aaa when enabling AWB so prior manual gains do not
-                // keep the service pinned in manual white balance.
+                // Hand gains and colour temperature back to styx-aaa when enabling AWB so prior
+                // manual WB settings do not keep the service pinned in manual white balance.
                 vec![
                     Write::Named("red_gain", "auto".to_string()),
                     Write::Named("blue_gain", "auto".to_string()),
+                    Write::Named("colour_temperature", "auto".to_string()),
                     Write::Named("awb", "on".to_string()),
                 ]
             } else {
                 vec![Write::Named("awb", "off".to_string())]
             }
         }
+        // styx-service takes colour_temperature as integer kelvin (1000..=20000) in its 3A loop.
         CONTROL_COLOUR_TEMPERATURE => {
-            vec![Write::Standard(Control::WhiteBalance, ControlValue::Manual(value.max(0.0) as u32))]
+            let kelvin = value.round().clamp(1_000.0, 20_000.0) as u32;
+            vec![Write::Named("colour_temperature", kelvin.to_string())]
         }
         // styx-service takes red_gain / blue_gain as positive integer milli-gains (1000 = 1.0x).
         CONTROL_RED_GAIN => vec![Write::Named("red_gain", milli(value).max(1).to_string())],
         CONTROL_BLUE_GAIN => vec![Write::Named("blue_gain", milli(value).max(1).to_string())],
+        // styx-service takes brightness in -1.0..=1.0 (0.0 neutral) wired into ISP gamma/contrast.
+        CONTROL_BRIGHTNESS => {
+            let clamped = if value.is_finite() {
+                value.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            vec![Write::Named("brightness", format!("{clamped:.4}"))]
+        }
         other => return Err(format!("unknown control {other}")),
     })
 }
@@ -1622,7 +1635,6 @@ mod tests {
         assert_eq!(writes_for(CONTROL_GAIN, 2.0).unwrap(), vec![Write::Standard(Control::Gain, ControlValue::Manual(2000))]);
         assert_eq!(writes_for(CONTROL_FPS, 30.0).unwrap(), vec![Write::Standard(Control::FrameRate, ControlValue::Manual(30_000))]);
         assert_eq!(writes_for(CONTROL_EXPOSURE_US, 8_000.0).unwrap(), vec![Write::Standard(Control::Exposure, ControlValue::Manual(8_000))]);
-        assert_eq!(writes_for(CONTROL_COLOUR_TEMPERATURE, 4_500.0).unwrap(), vec![Write::Standard(Control::WhiteBalance, ControlValue::Manual(4_500))]);
         assert!(writes_for(99, 0.0).unwrap_err().contains("unknown control"));
     }
 
@@ -1637,12 +1649,30 @@ mod tests {
             vec![
                 Write::Named("red_gain", "auto".into()),
                 Write::Named("blue_gain", "auto".into()),
+                Write::Named("colour_temperature", "auto".into()),
                 Write::Named("awb", "on".into()),
             ]
+        );
+        assert_eq!(
+            writes_for(CONTROL_COLOUR_TEMPERATURE, 4_500.0).unwrap(),
+            vec![Write::Named("colour_temperature", "4500".into())]
+        );
+        assert_eq!(
+            writes_for(CONTROL_COLOUR_TEMPERATURE, 500.0).unwrap(),
+            vec![Write::Named("colour_temperature", "1000".into())]
+        );
+        assert_eq!(
+            writes_for(CONTROL_COLOUR_TEMPERATURE, 50_000.0).unwrap(),
+            vec![Write::Named("colour_temperature", "20000".into())]
         );
         assert_eq!(writes_for(CONTROL_RED_GAIN, 1.5).unwrap(), vec![Write::Named("red_gain", "1500".into())]);
         assert_eq!(writes_for(CONTROL_BLUE_GAIN, 2.0).unwrap(), vec![Write::Named("blue_gain", "2000".into())]);
         assert_eq!(writes_for(CONTROL_RED_GAIN, 1.1).unwrap(), vec![Write::Named("red_gain", "1100".into())]);
+        assert_eq!(writes_for(CONTROL_BRIGHTNESS, -1.0).unwrap(), vec![Write::Named("brightness", "-1.0000".into())]);
+        assert_eq!(writes_for(CONTROL_BRIGHTNESS, 0.0).unwrap(), vec![Write::Named("brightness", "0.0000".into())]);
+        assert_eq!(writes_for(CONTROL_BRIGHTNESS, 1.0).unwrap(), vec![Write::Named("brightness", "1.0000".into())]);
+        assert_eq!(writes_for(CONTROL_BRIGHTNESS, 2.5).unwrap(), vec![Write::Named("brightness", "1.0000".into())]);
+        assert_eq!(writes_for(CONTROL_BRIGHTNESS, -3.0).unwrap(), vec![Write::Named("brightness", "-1.0000".into())]);
     }
 
     /// Emitted frames as (name, level name), for comparing whole outputs.

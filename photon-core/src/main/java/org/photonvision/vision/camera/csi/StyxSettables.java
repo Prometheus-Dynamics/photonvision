@@ -97,12 +97,19 @@ public class StyxSettables extends VisionSourceSettables {
     static final double MIN_EXPOSURE_RAW = 1.0;
     static final double MAX_EXPOSURE_RAW = 800.0;
 
+    private enum ManualWbMode {
+        TEMP,
+        GAINS
+    }
+
     private long handle = 0;
     private volatile ImageRotationMode rotation = ImageRotationMode.DEG_0;
     private double lastExposureRaw = 20.0;
     private boolean lastAutoExposure = false;
+    private int lastBrightness = 50;
     private int lastGain = 50;
     private boolean lastAwb = true;
+    private ManualWbMode lastManualWbMode = ManualWbMode.GAINS;
     private double lastColourTemp = 5000;
     private double lastRedGain = 1.1;
     private double lastBlueGain = 2.0;
@@ -275,12 +282,16 @@ public class StyxSettables extends VisionSourceSettables {
         currentVideoMode = mode;
         // The session starts with its defaults: reapply what the user set.
         setAutoExposure(lastAutoExposure);
+        setBrightness(lastBrightness);
         setGain(lastGain);
         setAutoWhiteBalance(lastAwb);
         if (!lastAwb) {
-            setWhiteBalanceTemp(lastColourTemp);
-            setRedGain((int) Math.round(lastRedGain * 10));
-            setBlueGain((int) Math.round(lastBlueGain * 10));
+            if (lastManualWbMode == ManualWbMode.TEMP) {
+                setWhiteBalanceTemp(lastColourTemp);
+            } else {
+                setRedGain((int) Math.round(lastRedGain * 10));
+                setBlueGain((int) Math.round(lastBlueGain * 10));
+            }
         }
     }
 
@@ -391,8 +402,8 @@ public class StyxSettables extends VisionSourceSettables {
     @Override
     public void setWhiteBalanceTemp(double temp) {
         lastAwb = false;
+        lastManualWbMode = ManualWbMode.TEMP;
         lastColourTemp = temp;
-        setControl(StyxJNI.CONTROL_AWB, 0);
         setControl(StyxJNI.CONTROL_COLOUR_TEMPERATURE, temp);
     }
 
@@ -412,11 +423,15 @@ public class StyxSettables extends VisionSourceSettables {
         return 8000;
     }
 
+    /** Maps PhotonVision's 0..100 brightness slider (50 neutral) to Styx's -1.0..1.0 range. */
+    static double brightnessToUnit(int brightness) {
+        return Math.clamp((brightness - 50) / 50.0, -1.0, 1.0);
+    }
+
     @Override
     public void setBrightness(int brightness) {
-        // Styx has no brightness control; the 3A loop owns the image level. Exposure compensation
-        // (EV) is the closest and is left to the user's exposure settings.
-        logger.debug("Brightness is not a Styx control; ignored");
+        lastBrightness = Math.clamp(brightness, 0, 100);
+        setControl(StyxJNI.CONTROL_BRIGHTNESS, brightnessToUnit(lastBrightness));
     }
 
     @Override
@@ -430,6 +445,7 @@ public class StyxSettables extends VisionSourceSettables {
     @Override
     public void setRedGain(int red) {
         lastAwb = false;
+        lastManualWbMode = ManualWbMode.GAINS;
         lastRedGain = red / 10.0;
         setControl(StyxJNI.CONTROL_RED_GAIN, lastRedGain);
     }
@@ -437,6 +453,7 @@ public class StyxSettables extends VisionSourceSettables {
     @Override
     public void setBlueGain(int blue) {
         lastAwb = false;
+        lastManualWbMode = ManualWbMode.GAINS;
         lastBlueGain = blue / 10.0;
         setControl(StyxJNI.CONTROL_BLUE_GAIN, lastBlueGain);
     }
@@ -456,13 +473,15 @@ public class StyxSettables extends VisionSourceSettables {
     /**
      * The UI name of a 3A control kind, or {@code null} for a control the service does not manage.
      */
-    private static String serviceManagedName(int kind) {
+    static String serviceManagedName(int kind) {
         return switch (kind) {
             case StyxJNI.CONTROL_AE -> "autoExposure";
             case StyxJNI.CONTROL_AWB -> "autoWhiteBalance";
             case StyxJNI.CONTROL_EV -> "ev";
+            case StyxJNI.CONTROL_COLOUR_TEMPERATURE -> "whiteBalanceTemp";
             case StyxJNI.CONTROL_RED_GAIN -> "redGain";
             case StyxJNI.CONTROL_BLUE_GAIN -> "blueGain";
+            case StyxJNI.CONTROL_BRIGHTNESS -> "brightness";
             default -> null;
         };
     }

@@ -45,6 +45,7 @@ public final class StyxJNI {
     public static final int CONTROL_COLOUR_TEMPERATURE = 7;
     public static final int CONTROL_RED_GAIN = 8;
     public static final int CONTROL_BLUE_GAIN = 9;
+    public static final int CONTROL_BRIGHTNESS = 10;
 
     private StyxJNI() {}
 

@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.opencv.core.Size;
+import org.photonvision.styx.StyxJNI;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.calibration.CameraLensModel;
 import org.photonvision.vision.calibration.JsonMatOfDouble;
@@ -74,5 +75,20 @@ public class StyxSettablesTest {
         assertEquals(600.0, r90.getIntrinsicsArr()[4], 1e-9);
         assertEquals(390.0, r90.getIntrinsicsArr()[2], 1e-9);
         assertEquals(660.0, r90.getIntrinsicsArr()[5], 1e-9);
+    }
+
+    @Test
+    public void testBrightnessMappingAndServiceManagedNames() {
+        assertEquals(-1.0, StyxSettables.brightnessToUnit(0), 1e-9);
+        assertEquals(0.0, StyxSettables.brightnessToUnit(50), 1e-9);
+        assertEquals(1.0, StyxSettables.brightnessToUnit(100), 1e-9);
+        assertEquals(-0.5, StyxSettables.brightnessToUnit(25), 1e-9);
+        assertEquals(0.5, StyxSettables.brightnessToUnit(75), 1e-9);
+        assertEquals(-1.0, StyxSettables.brightnessToUnit(-20), 1e-9);
+        assertEquals(1.0, StyxSettables.brightnessToUnit(150), 1e-9);
+
+        assertEquals("brightness", StyxSettables.serviceManagedName(StyxJNI.CONTROL_BRIGHTNESS));
+        assertEquals(
+                "whiteBalanceTemp", StyxSettables.serviceManagedName(StyxJNI.CONTROL_COLOUR_TEMPERATURE));
     }
 }

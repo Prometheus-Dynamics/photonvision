@@ -1347,21 +1347,31 @@ public class RequestHandler {
      * instead, it relies on systemd or an equivalent.
      */
     private static void restartProgram() {
+        // Brief delay so Jetty finishes flushing the HTTP 204 response before the JVM exits.
         TimedTaskManager.getInstance()
                 .addOneShotTask(
                         () -> {
                             if (Platform.isLinux()) {
                                 try {
-                                    new ShellExec().executeBashCommand("systemctl restart photonvision.service");
+                                    int rc =
+                                            new ShellExec()
+                                                    .executeBashCommand("systemctl restart photonvision.service");
+                                    if (rc != 0) {
+                                        logger.info(
+                                                "systemctl restart photonvision.service exited with "
+                                                        + rc
+                                                        + "; exiting process for service manager restart");
+                                        System.exit(0);
+                                    }
                                 } catch (IOException e) {
-                                    logger.error("Could not restart device!", e);
+                                    logger.error("Could not restart program via systemctl; exiting process", e);
                                     System.exit(0);
                                 }
                             } else {
                                 System.exit(0);
                             }
                         },
-                        0);
+                        250);
     }
 
     public static void onNukeConfigDirectory(Context ctx) {

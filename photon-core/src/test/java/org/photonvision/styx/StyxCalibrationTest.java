@@ -315,6 +315,102 @@ class StyxCalibrationTest {
                 "meanErrors should be non-zero: " + ui.meanErrors);
         List<Point3> uncertainty = coeffs.estimateUncertainty();
         assertNotNull(uncertainty);
-        assertFalse(uncertainty.isEmpty());
+        assertEquals(60 * 40, uncertainty.size());
+        long nanCount = uncertainty.stream().filter(p -> !Double.isFinite(p.z) || p.z <= 0.0).count();
+        assertEquals(
+                0L,
+                nanCount,
+                "fisheye estimateUncertainty() must not produce NaN/non-positive values");
+    }
+
+    @Test
+    void fisheyeUncertaintyHasZeroNaNsWithHighOrderTailDistortion() throws IOException {
+        loadWpiAndMrCal();
+        // Exact 1280x720 fisheye calibration coefficients where k4 < 0 causes theta_d to bend back
+        // past 70 deg (and previously produced 743/2400 NaNs when k3,k4 were stuffed into p1,p2).
+        double fx = 556.9746132416975, fy = 557.5362527391204;
+        double cx = 620.3726879195385, cy = 343.8417994872088;
+        double[] dist = {
+            0.033073365382703, -0.061762076388657605, 0.1404339616136815, -0.0822238858817241
+        };
+
+        int squaresX = 8, squaresY = 8;
+        int innerCols = squaresX - 1, innerRows = squaresY - 1;
+        double sq = 0.025;
+        double[][] poses = {
+            {0.0, 0.0, 0.0, -0.09, -0.08, 0.35},
+            {0.25, -0.15, 0.05, -0.10, -0.06, 0.38},
+            {-0.22, 0.20, -0.08, -0.06, -0.10, 0.36},
+            {0.18, 0.25, 0.15, -0.12, -0.08, 0.42},
+            {-0.15, -0.22, -0.12, -0.05, -0.05, 0.40},
+            {0.30, 0.05, -0.20, -0.08, -0.09, 0.44},
+            {-0.28, -0.05, 0.22, -0.09, -0.07, 0.39},
+            {0.10, -0.30, 0.10, -0.07, -0.06, 0.46},
+        };
+
+        List<StyxCalibration.View> views = new ArrayList<>();
+        double[][][] objPts = new double[poses.length][][];
+        double[][][] reproj = new double[poses.length][][];
+        double[] viewRms = new double[poses.length];
+        for (int v = 0; v < poses.length; v++) {
+            var pose3d = StyxCalibration.poseFromOpenCvRt(poses[v]);
+            int n = innerCols * innerRows;
+            int[] ids = new int[n];
+            double[] corners = new double[n * 2];
+            objPts[v] = new double[n][3];
+            reproj[v] = new double[n][2];
+            viewRms[v] = 0.25;
+            for (int r = 0; r < innerRows; r++) {
+                for (int c = 0; c < innerCols; c++) {
+                    int idx = r * innerCols + c;
+                    ids[idx] = idx;
+                    double ox = c * sq, oy = r * sq;
+                    objPts[v][idx] = new double[] {ox, oy, 0.0};
+                    var camPt =
+                            new org.wpilib.math.geometry.Translation3d(ox, oy, 0.0)
+                                    .rotateBy(pose3d.getRotation())
+                                    .plus(pose3d.getTranslation());
+                    double xn = camPt.getX() / camPt.getZ();
+                    double yn = camPt.getY() / camPt.getZ();
+                    double rad = Math.hypot(xn, yn);
+                    double theta = Math.atan(rad);
+                    double t2 = theta * theta;
+                    double td =
+                            theta
+                                    * (1.0
+                                            + dist[0] * t2
+                                            + dist[1] * t2 * t2
+                                            + dist[2] * t2 * t2 * t2
+                                            + dist[3] * t2 * t2 * t2 * t2);
+                    double scale = rad > 1e-12 ? td / rad : 1.0;
+                    double du = ((v * 7 + idx * 3) % 5 - 2) * 0.05;
+                    double dv = ((v * 11 + idx * 5) % 5 - 2) * 0.05;
+                    corners[2 * idx] = fx * (xn * scale) + cx + du;
+                    corners[2 * idx + 1] = fy * (yn * scale) + cy + dv;
+                    reproj[v][idx] = new double[] {du, dv};
+                }
+            }
+            views.add(new StyxCalibration.View(ids, corners));
+        }
+
+        var solved =
+                new StyxCalibration.Solved(
+                        fx, fy, cx, cy, 0.0, 0.25, dist, viewRms, true, poses, objPts, reproj);
+        var coeffs =
+                StyxCalibration.toCoefficients(
+                        solved,
+                        views,
+                        new Size(1280, 720),
+                        CameraLensModel.LENSMODEL_OPENCV_FISHEYE,
+                        squaresX,
+                        squaresY,
+                        sq);
+        List<Point3> uncertainty = coeffs.estimateUncertainty();
+        assertEquals(60 * 40, uncertainty.size());
+        long nanCount = uncertainty.stream().filter(pt -> !Double.isFinite(pt.z) || pt.z <= 0.0).count();
+        assertEquals(
+                0L,
+                nanCount,
+                "1280x720 high-order fisheye estimateUncertainty() must produce zero NaNs");
     }
 }

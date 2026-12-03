@@ -71,50 +71,91 @@ const fisheyeDistortedThetaDerivative = (theta: number, coeffs: number[]): numbe
   return derivative;
 };
 
-const isFisheyeThetaMappingMonotonic = (coeffs: number[]): boolean => {
-  if (coeffs.length === 0) return false;
+const FISHEYE_WELL_CONDITIONED_MIN_SLOPE = 0.5;
+
+interface FisheyeInversionDomain {
+  /** Largest theta (<= FISHEYE_THETA_LIMIT_RAD) where theta_d stays strictly monotonic (d(theta_d)/dtheta > 1e-6). */
+  monoTheta: number;
+  monoDistorted: number;
+  /** Largest theta where d(theta_d)/dtheta >= FISHEYE_WELL_CONDITIONED_MIN_SLOPE (for smooth corner continuation). */
+  wellTheta: number;
+  wellDistorted: number;
+}
+
+const findFisheyeInversionDomain = (coeffs: number[]): FisheyeInversionDomain | null => {
+  if (coeffs.length === 0) return null;
   const samples = 2048;
-  let prev = 0;
+  let monoTheta = 0;
+  let monoDistorted = 0;
+  let wellTheta = 0;
+  let wellDistorted = 0;
+  let wellActive = true;
   for (let i = 1; i <= samples; i++) {
     const theta = (FISHEYE_THETA_LIMIT_RAD * i) / samples;
     const distorted = fisheyeDistortedTheta(theta, coeffs);
     const derivative = fisheyeDistortedThetaDerivative(theta, coeffs);
-    if (!isFinite(distorted) || !isFinite(derivative) || derivative <= 1e-6 || distorted <= prev) {
-      return false;
+    if (!isFinite(distorted) || !isFinite(derivative) || derivative <= 1e-6 || distorted <= monoDistorted) {
+      break;
     }
-    prev = distorted;
+    monoTheta = theta;
+    monoDistorted = distorted;
+    if (wellActive) {
+      if (derivative >= FISHEYE_WELL_CONDITIONED_MIN_SLOPE) {
+        wellTheta = theta;
+        wellDistorted = distorted;
+      } else {
+        wellActive = false;
+      }
+    }
   }
-  return true;
+  if (monoTheta <= 0 || wellTheta < 0.1) return null;
+  return { monoTheta, monoDistorted, wellTheta, wellDistorted };
 };
 
-const fisheyeThetaFromDistortedRadius = (distortedRadius: number, coeffs: number[]): number => {
+const fisheyeThetaFromDistortedRadius = (
+  distortedRadius: number,
+  coeffs: number[],
+  domain: FisheyeInversionDomain,
+  useExactMonoDomain: boolean
+): number => {
   if (!isFinite(distortedRadius) || distortedRadius < 0) return NaN;
   if (distortedRadius === 0) return 0;
 
-  const maxDistorted = fisheyeDistortedTheta(FISHEYE_THETA_LIMIT_RAD, coeffs);
-  if (!isFinite(maxDistorted) || maxDistorted <= 0 || distortedRadius > maxDistorted) {
+  const capTheta = useExactMonoDomain ? domain.monoTheta : domain.wellTheta;
+  const capDistorted = useExactMonoDomain ? domain.monoDistorted : domain.wellDistorted;
+
+  if (distortedRadius <= capDistorted) {
+    let lo = 0;
+    let hi = capTheta;
+
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2;
+      const value = fisheyeDistortedTheta(mid, coeffs);
+      if (!isFinite(value)) return NaN;
+      if (value < distortedRadius) lo = mid;
+      else hi = mid;
+    }
+
+    return (lo + hi) / 2;
+  }
+
+  if (useExactMonoDomain) {
     return NaN;
   }
 
-  let lo = 0;
-  let hi = FISHEYE_THETA_LIMIT_RAD;
-
-  for (let i = 0; i < 60; i++) {
-    const mid = (lo + hi) / 2;
-    const value = fisheyeDistortedTheta(mid, coeffs);
-    if (!isFinite(value)) return NaN;
-    if (value < distortedRadius) lo = mid;
-    else hi = mid;
-  }
-
-  return (lo + hi) / 2;
+  // Beyond the well-conditioned polynomial domain (when the high-order k4*theta^9 tail turns over
+  // outside the observed corner radius), continue smoothly with the physical equidistant slope 1.0.
+  const continued = capTheta + (distortedRadius - capDistorted);
+  return Math.min(FISHEYE_THETA_LIMIT_RAD - 1e-4, continued);
 };
 
 const fisheyePixelToRay = (
   u: number,
   v: number,
   intrinsics: number[],
-  distortion: number[]
+  distortion: number[],
+  domain: FisheyeInversionDomain,
+  useExactMonoDomain: boolean
 ): [number, number, number] | null => {
   const fx = intrinsics[0];
   const alpha = intrinsics[1] ?? 0;
@@ -141,7 +182,7 @@ const fisheyePixelToRay = (
   const distortedRadius = Math.hypot(x, y);
   if (distortedRadius < 1e-12) return [0, 0, 1];
 
-  const theta = fisheyeThetaFromDistortedRadius(distortedRadius, distortion);
+  const theta = fisheyeThetaFromDistortedRadius(distortedRadius, distortion, domain, useExactMonoDomain);
   if (!isFinite(theta) || theta < 0 || theta >= FISHEYE_THETA_LIMIT_RAD) return null;
 
   const r = Math.tan(theta);
@@ -194,7 +235,8 @@ const computeFovFromCalibration = (
     return computePinholeFov(width, height, intrinsics);
   }
 
-  if (!isFisheyeThetaMappingMonotonic(distortion)) {
+  const domain = findFisheyeInversionDomain(distortion);
+  if (!domain) {
     return { horizontal: NaN, vertical: NaN, diagonal: NaN };
   }
 
@@ -219,14 +261,31 @@ const computeFovFromCalibration = (
   const xCenter = Math.max(0, Math.min(width - 1, cx));
   const yCenter = Math.max(0, Math.min(height - 1, cy));
 
-  const leftRay = fisheyePixelToRay(0, yCenter, intrinsics, distortion);
-  const rightRay = fisheyePixelToRay(width - 1, yCenter, intrinsics, distortion);
-  const topRay = fisheyePixelToRay(xCenter, 0, intrinsics, distortion);
-  const bottomRay = fisheyePixelToRay(xCenter, height - 1, intrinsics, distortion);
-  const tl = fisheyePixelToRay(0, 0, intrinsics, distortion);
-  const tr = fisheyePixelToRay(width - 1, 0, intrinsics, distortion);
-  const bl = fisheyePixelToRay(0, height - 1, intrinsics, distortion);
-  const br = fisheyePixelToRay(width - 1, height - 1, intrinsics, distortion);
+  const maxCornerDistorted = Math.max(
+    ...[
+      [0, 0],
+      [width - 1, 0],
+      [0, height - 1],
+      [width - 1, height - 1]
+    ].map(([u, v]) => {
+      const y = (v - cy) / fy;
+      const x = (u - cx - alpha * y) / fx;
+      return Math.hypot(x, y);
+    })
+  );
+  // Use the exact polynomial inverse whenever it stays monotonic all the way to the image corners;
+  // only fall back to smooth equidistant continuation past the well-conditioned domain when the
+  // high-order polynomial bends back before the image corner.
+  const useExactMonoDomain = isFinite(maxCornerDistorted) && maxCornerDistorted <= domain.monoDistorted;
+
+  const leftRay = fisheyePixelToRay(0, yCenter, intrinsics, distortion, domain, useExactMonoDomain);
+  const rightRay = fisheyePixelToRay(width - 1, yCenter, intrinsics, distortion, domain, useExactMonoDomain);
+  const topRay = fisheyePixelToRay(xCenter, 0, intrinsics, distortion, domain, useExactMonoDomain);
+  const bottomRay = fisheyePixelToRay(xCenter, height - 1, intrinsics, distortion, domain, useExactMonoDomain);
+  const tl = fisheyePixelToRay(0, 0, intrinsics, distortion, domain, useExactMonoDomain);
+  const tr = fisheyePixelToRay(width - 1, 0, intrinsics, distortion, domain, useExactMonoDomain);
+  const bl = fisheyePixelToRay(0, height - 1, intrinsics, distortion, domain, useExactMonoDomain);
+  const br = fisheyePixelToRay(width - 1, height - 1, intrinsics, distortion, domain, useExactMonoDomain);
 
   const horizontal = angleBetweenRaysDeg(leftRay, rightRay);
   const vertical = angleBetweenRaysDeg(topRay, bottomRay);
@@ -979,7 +1038,14 @@ const setSelectedVideoFormat = (format: VideoFormat) => {
         </div>
         <v-card-actions class="pa-5 pt-0">
           <v-spacer />
-          <v-btn v-if="!isCalibrating" color="white" variant="text" @click="showCalibEndDialog = false"> OK </v-btn>
+          <v-btn
+            v-if="!isCalibrating || calibSuccess === false || calibEndpointFail"
+            color="white"
+            variant="text"
+            @click="showCalibEndDialog = false"
+          >
+            OK
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

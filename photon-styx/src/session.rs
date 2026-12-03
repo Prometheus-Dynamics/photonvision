@@ -27,7 +27,7 @@ use styx_frame::FrameLease;
 use styx_jpeg::{JpegEncoder, PlanarInput};
 use styx_socket::{Frame, Next, ReadError, Reader, StreamEnd, Torn};
 
-use crate::calibrate::{self, Board};
+use crate::calibrate::{Board, BoardDetector};
 use crate::config::PipelineConfig;
 use crate::detect::{Detections, Detector, Overlay};
 use crate::geometry::{Rotation, rotate_plane};
@@ -38,9 +38,6 @@ use crate::pack::{self, BoardRecord, FrameRecord, STAGES};
 /// 30 fps, JPEG quality 70 (encoded off the vision thread in full colour for NV12/I420).
 const PREVIEW_SCALE_WIDTH: u32 = 640;
 const SNAPSHOT_QUALITY: u8 = 85;
-/// Throttle continuous calibration-board preview detection to ~10 Hz so the live preview stream
-/// stays responsive at 30 FPS while aiming the board; explicit snapshot clicks run immediately.
-const BOARD_PREVIEW_INTERVAL_NS: u64 = 100_000_000;
 const PREVIEW_QUALITY: u8 = 70;
 /// Most frames a second either stream sends (the link to the viewer is the limit, not the
 /// camera: 120 fps of JPEGs swamps it).
@@ -501,19 +498,20 @@ impl Processed {
         }
     }
 
-    /// Whether the vision thread should hand this frame over (watched, and due by the rate cap).
-    fn due(&self, now: u64) -> bool {
+    /// Read-only check whether the vision thread should hand a frame over (watched, and due by the
+    /// rate cap) without advancing `last_offer`.
+    fn is_due(&self, now: u64) -> bool {
         if now > self.watched_until.load(Ordering::Relaxed) {
             return false;
         }
         let interval = (1e9 / f64::from(STREAM_FPS)) as u64;
         let last = self.last_offer.load(Ordering::Relaxed);
         // A little slack, so a 60 fps camera is not halved to 20 fps by jitter.
-        if now.saturating_sub(last) + interval / 8 < interval {
-            return false;
-        }
+        now.saturating_sub(last) + interval / 8 >= interval
+    }
+
+    fn mark_offered(&self, now: u64) {
         self.last_offer.store(now, Ordering::Relaxed);
-        true
     }
 
     fn put(&self, job: Job) {
@@ -586,15 +584,15 @@ impl Processed {
 /// Coordinates are rotated into `rotation`'s frame. A failed detection is logged and reported as
 /// not found, so one bad frame never stops the stream.
 fn detect_board_with_overlay(
-    board: &Board,
+    detector: &mut BoardDetector,
     frame: &FrameLease<()>,
     width: i32,
     height: i32,
     rotation: Rotation,
 ) -> (BoardRecord, Option<BoardOverlay>) {
-    let (inner_cols, inner_rows) = board.inner_size();
+    let (inner_cols, inner_rows) = detector.inner_size();
     let (wf, hf) = (f64::from(width), f64::from(height));
-    match calibrate::detect_preview(board, frame) {
+    match detector.detect_preview(frame) {
         Ok(Some(found)) => {
             let ids: Vec<i32> = found.ids.iter().map(|&id| id as i32).collect();
             let mut corners: Vec<[f64; 2]> = found.corners.iter().map(|c| [c.u, c.v]).collect();
@@ -964,12 +962,9 @@ struct Capture {
     sequence: i64,
     /// A board detection asked for on the next frame (taken by `process`).
     board_request: Option<Board>,
-    /// Active calibration board for continuous live preview overlay on the processed stream.
-    board_preview: Option<Board>,
-    /// CLOCK_MONOTONIC ns of the last preview board detection (throttle).
-    board_preview_last_ns: u64,
-    /// Last detected board overlay, kept across frames between throttled preview detections.
-    last_board_overlay: Option<BoardOverlay>,
+    /// Cached calibration-board detector for continuous live preview overlay on the processed
+    /// stream (and reused for full-res snapshots when the board matches).
+    board_preview: Option<BoardDetector>,
     /// The made-by of the last frame (diagnostics: PiSP or soft, per camera).
     made_by: Option<MadeBy>,
     /// The next frame's crop replaces [`Session::crop`] (set when the streams come back after a
@@ -1128,8 +1123,6 @@ impl Session {
                 sequence: 0,
                 board_request: None,
                 board_preview: None,
-                board_preview_last_ns: 0,
-                last_board_overlay: None,
                 made_by: None,
                 crop_stale: false,
                 reconfigures: 0,
@@ -1247,13 +1240,16 @@ impl Session {
         }
     }
 
-    /// Replace the detector and the stream settings.
+    /// Replace the detector and the stream settings. Configuring a tag pipeline also clears any
+    /// leftover calibration board preview so calibration overlays can never leak out of calibration.
     pub fn configure(&self, config: &PipelineConfig) -> Result<(), String> {
         let detector = Detector::new(config)?;
         let mut capture = lock(&self.capture);
         capture.detector = Some(detector);
         capture.processed_enabled = config.processed_stream;
         capture.draw = config.draw;
+        capture.board_preview = None;
+        capture.board_request = None;
         Ok(())
     }
 
@@ -1272,14 +1268,21 @@ impl Session {
     }
 
     /// Enable or disable continuous calibration-board preview detection on the processed stream.
-    /// `None` disables preview and clears any drawn board overlay immediately.
+    /// `None` disables preview immediately; an identical board reuses the cached [`BoardDetector`].
     pub fn set_board_preview(&self, board: Option<Board>) {
         let mut capture = lock(&self.capture);
-        if board.is_none() {
-            capture.last_board_overlay = None;
+        match board {
+            None => capture.board_preview = None,
+            Some(board) => {
+                if !capture
+                    .board_preview
+                    .as_ref()
+                    .is_some_and(|existing| existing.matches(&board))
+                {
+                    capture.board_preview = Some(BoardDetector::new(board));
+                }
+            }
         }
-        capture.board_preview = board;
-        capture.board_preview_last_ns = 0;
     }
 
     /// Takes the full-resolution JPEG captured alongside the most recent accepted board snapshot.
@@ -1443,20 +1446,38 @@ impl Session {
 
         let level_lease = level.as_ref().map_or(picture, |l| l.lease());
         let rotation = Rotation::from_u8(self.rotation.load(Ordering::Relaxed));
+        let (rot_w, rot_h) = rotation.size(width as usize, height as usize);
         let detect_start = monotonic_ns();
-        let detections = match capture.detector.as_mut() {
-            Some(detector) => detector.process(picture, level_lease, rotation)?,
-            None => Detections::default(),
+        let calibration_active =
+            capture.board_preview.is_some() || capture.board_request.is_some();
+        // Skip AprilTag detection while calibrating so calibration preview gets the full CPU budget.
+        let detections = if calibration_active {
+            Detections::default()
+        } else {
+            match capture.detector.as_mut() {
+                Some(detector) => detector.process(picture, level_lease, rotation)?,
+                None => Detections::default(),
+            }
         };
-        let mut new_board_overlay: Option<Option<BoardOverlay>> = None;
+        let processed_due = (capture.processed_enabled || capture.board_preview.is_some())
+            && self.processed.is_due(detect_start);
+        let mut frame_board_overlay: Option<BoardOverlay> = None;
         let mut new_snapshot_jpeg: Option<Option<Vec<u8>>> = None;
         let mut consumed_board_request = false;
-        let mut updated_preview_ns = false;
         let board = if let Some(board_cfg) = capture.board_request.as_ref() {
-            let (rec, overlay) =
-                detect_board_with_overlay(board_cfg, picture, width, height, rotation);
-            new_board_overlay = Some(overlay);
-            updated_preview_ns = true;
+            // Snapshot capture always runs at full resolution (`picture`) for maximum calibration
+            // accuracy, reusing the cached preview detector whenever the board matches.
+            let (rec, overlay) = if let Some(preview) = capture
+                .board_preview
+                .as_mut()
+                .filter(|d| d.matches(board_cfg))
+            {
+                detect_board_with_overlay(preview, picture, width, height, rotation)
+            } else {
+                let mut one_shot = BoardDetector::new(board_cfg.clone());
+                detect_board_with_overlay(&mut one_shot, picture, width, height, rotation)
+            };
+            frame_board_overlay = overlay;
             consumed_board_request = true;
             new_snapshot_jpeg = Some(if rec.found {
                 encode_full_snapshot_jpeg(picture, rotation)
@@ -1464,13 +1485,33 @@ impl Session {
                 None
             });
             Some(rec)
-        } else if let Some(preview_board) = capture.board_preview.as_ref() {
-            if detect_start.saturating_sub(capture.board_preview_last_ns) >= BOARD_PREVIEW_INTERVAL_NS
-            {
-                let (_rec, overlay) =
-                    detect_board_with_overlay(preview_board, picture, width, height, rotation);
-                new_board_overlay = Some(overlay);
-                updated_preview_ns = true;
+        } else if processed_due {
+            // Live calibration preview runs synchronously on the ISP1 level (`level_lease`,
+            // 640x400 / 640x360) for THIS exact frame so corners draw onto the exact frame they
+            // were detected on with zero lag behind live video.
+            if let Some(preview_detector) = capture.board_preview.as_mut() {
+                let lw = level_lease.format().resolution.width.get() as i32;
+                let lh = level_lease.format().resolution.height.get() as i32;
+                let (_rec, mut overlay) =
+                    detect_board_with_overlay(preview_detector, level_lease, lw, lh, rotation);
+                if let Some(ov) = overlay.as_mut() {
+                    let (rot_lw, rot_lh) = rotation.size(lw as usize, lh as usize);
+                    if rot_lw != rot_w || rot_lh != rot_h {
+                        let sx = rot_w as f64 / rot_lw.max(1) as f64;
+                        let sy = rot_h as f64 / rot_lh.max(1) as f64;
+                        for c in &mut ov.corners {
+                            c[0] *= sx;
+                            c[1] *= sy;
+                        }
+                        for quad in &mut ov.marker_quads {
+                            for k in 0..4 {
+                                quad[2 * k] *= sx;
+                                quad[2 * k + 1] *= sy;
+                            }
+                        }
+                    }
+                }
+                frame_board_overlay = overlay;
             }
             None
         } else {
@@ -1490,28 +1531,19 @@ impl Session {
         if consumed_board_request {
             capture.board_request = None;
         }
-        if let Some(overlay) = new_board_overlay {
-            capture.last_board_overlay = overlay;
-        }
-        if updated_preview_ns {
-            capture.board_preview_last_ns = detect_start;
-        }
         if let Some(jpeg) = new_snapshot_jpeg {
             *lock(&self.snapshot_jpeg) = jpeg;
         }
 
-        let (rot_w, rot_h) = rotation.size(width as usize, height as usize);
-
         // The streams: the processed stream takes a share of the level (or the picture); the raw
         // preview prefers the 640x400 NV12 level (full colour, no downscale) and holds the ring
         // frame until its planes are copied out. Neither waits on the other.
-        if (capture.processed_enabled || capture.board_preview.is_some())
-            && self.processed.due(detect_end)
-        {
+        if processed_due {
+            self.processed.mark_offered(detect_end);
             self.processed.put(Job {
                 frame: level_lease.share(),
                 overlays: detections.overlays.clone(),
-                board_overlay: capture.last_board_overlay.clone(),
+                board_overlay: frame_board_overlay,
                 draw: capture.draw,
                 full_width: rot_w,
                 full_height: rot_h,
@@ -1974,14 +2006,12 @@ mod tests {
                 draw: false,
                 sequence: 0,
                 board_request: Some(
-                    calibrate::BoardConfig::parse(
+                    crate::calibrate::BoardConfig::parse(
                         r#"{"kind":"chessboard","squaresX":8,"squaresY":6,"squareM":0.025}"#,
                     )
                     .expect("board"),
                 ),
                 board_preview: None,
-                board_preview_last_ns: 0,
-                last_board_overlay: None,
                 made_by: None,
                 crop_stale: false,
                 reconfigures: 0,
@@ -2038,6 +2068,30 @@ mod tests {
             assert_eq!(cap.reconfigures, 0, "cut-off recovery is not a mode reconfigure");
             assert!(cap.board_request.is_none(), "preserved board_request ran on recovered frame");
         }
+
+        // 3) Calibration preview caches the BoardDetector and Session::configure clears it so
+        // calibration overlays can never leak after leaving calibration mode.
+        let board = crate::calibrate::BoardConfig::parse(
+            r#"{"kind":"charuco","squaresX":8,"squaresY":8,"squareM":0.025,"markerM":0.018}"#,
+        )
+        .expect("charuco board");
+        session.set_board_preview(Some(board.clone()));
+        assert!(lock(&session.capture).board_preview.is_some());
+        session.set_board_preview(Some(board));
+        assert!(lock(&session.capture).board_preview.is_some());
+        let cfg = PipelineConfig::parse(
+            r#"{"family":"tag36h11","tagSizeM":0.1651,"processedStream":true}"#,
+        )
+        .expect("cfg");
+        session.configure(&cfg).expect("configure");
+        assert!(
+            lock(&session.capture).board_preview.is_none(),
+            "configure() must clear calibration board_preview"
+        );
+        assert!(
+            lock(&session.capture).board_request.is_none(),
+            "configure() must clear calibration board_request"
+        );
 
         let _ = tx_ctrl.send("done");
         server.join().expect("server thread");

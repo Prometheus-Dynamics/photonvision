@@ -221,6 +221,15 @@ public class StyxSettables extends VisionSourceSettables {
     protected void setVideoModeInternal(VideoMode videoMode) {
         var mode = (FPSRatedVideoMode) videoMode;
         synchronized (CAMERA_LOCK) {
+            if (handle != 0
+                    && currentVideoMode != null
+                    && currentVideoMode.width == mode.width
+                    && currentVideoMode.height == mode.height
+                    && currentVideoMode.fps == mode.fps
+                    && java.util.Objects.equals(formats.get(currentVideoMode), formats.get(mode))) {
+                currentVideoMode = mode;
+                return;
+            }
             String styxName = StyxCameras.resolve(getConfiguration().matchedCameraInfo.path());
             if (handle != 0 && serviceModes && styxName != null) {
                 // Switched at run time: the session goes on, its readers connect again to the new

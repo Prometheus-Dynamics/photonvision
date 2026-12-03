@@ -531,6 +531,16 @@ public class ConfigProvider {
                     logger.info("Replacing empty saved HardwareConfig with OS image hardwareConfig.json");
                     hardwareConfig = imageDefault;
                 }
+            } else if (hardwareConfig != null
+                    && (hardwareConfig.restartHardwareCommand == null
+                            || hardwareConfig.restartHardwareCommand.isBlank())) {
+                var imageDefault = defaultHardwareConfig();
+                if (imageDefault.restartHardwareCommand != null
+                        && !imageDefault.restartHardwareCommand.isBlank()) {
+                    logger.info(
+                            "Backfilling empty restartHardwareCommand from OS image hardwareConfig.json");
+                    hardwareConfig.restartHardwareCommand = imageDefault.restartHardwareCommand;
+                }
             }
             var hardwareSettings =
                     loadConfigOrDefault(

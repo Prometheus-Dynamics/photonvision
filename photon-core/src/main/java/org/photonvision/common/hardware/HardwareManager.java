@@ -207,16 +207,18 @@ public class HardwareManager implements AutoCloseable {
     }
 
     public boolean restartDevice() {
-        if (Platform.isLinux()) {
-            try {
-                return shellExec.executeBashCommand("reboot now") == 0;
-            } catch (IOException e) {
-                logger.error("Could not restart device!", e);
-                return false;
-            }
+        String cmd =
+                (hardwareConfig != null
+                                && hardwareConfig.restartHardwareCommand != null
+                                && !hardwareConfig.restartHardwareCommand.isBlank())
+                        ? hardwareConfig.restartHardwareCommand
+                        : (Platform.isLinux() ? "reboot now" : null);
+        if (cmd == null) {
+            logger.error("Could not restart device: no restartHardwareCommand configured");
+            return false;
         }
         try {
-            return shellExec.executeBashCommand(hardwareConfig.restartHardwareCommand) == 0;
+            return shellExec.executeBashCommand(cmd) == 0;
         } catch (IOException e) {
             logger.error("Could not restart device!", e);
             return false;

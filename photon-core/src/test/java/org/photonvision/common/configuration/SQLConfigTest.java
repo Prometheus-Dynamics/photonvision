@@ -502,11 +502,32 @@ public class SQLConfigTest {
         assertEquals(List.of(13), upgradedHw.ledPins);
         assertTrue(upgradedHw.hasGPIOCommandsConfigured());
 
-        // A saved non-empty HardwareConfig still takes precedence over the OS image file.
+        // A saved non-empty HardwareConfig still takes precedence over the OS image file, while
+        // blank restartHardwareCommand is backfilled from the OS image hardwareConfig.json.
         upgradedHw.deviceName = "CustomRaze";
+        upgradedHw.restartHardwareCommand = "";
         upgradedLoader.saveToDisk();
+        Files.writeString(
+                osImageHw,
+                """
+                {
+                  "deviceName": "Raze",
+                  "ledPins": [13],
+                  "ledsCanDim": true,
+                  "ledBrightnessRange": [0, 100],
+                  "statusRGBPins": [101, 102, 103],
+                  "statusRGBActiveHigh": true,
+                  "setGPIOCommand": "echo {s} > /run/photonvision-os/led-{p}",
+                  "setPWMCommand": "echo {v} > /run/photonvision-os/led-{p}",
+                  "restartHardwareCommand": "/usr/bin/lemnos-ctl call reboot reboot",
+                  "vendorFOV": -1
+                }
+                """);
         var customLoader = new ConfigProvider(configDir, "upgrade.sqlite", osImageHw);
         customLoader.load();
         assertEquals("CustomRaze", customLoader.getConfig().getHardwareConfig().deviceName);
+        assertEquals(
+                "/usr/bin/lemnos-ctl call reboot reboot",
+                customLoader.getConfig().getHardwareConfig().restartHardwareCommand);
     }
 }

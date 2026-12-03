@@ -73,11 +73,12 @@ public class Calibrate3dPipeline
     // camera session and solved by Eidos. Continuous board preview is active while this pipeline runs.
     private final List<StyxCalibration.View> styxViews = new ArrayList<>();
     private boolean styxSnapshotPending = false;
-    private long styxPreviewHandle = 0;
-    private String styxPreviewBoardJson = null;
+    private volatile boolean styxPreviewEnabled = false;
+    private volatile long styxPreviewHandle = 0;
+    private volatile String styxPreviewBoardJson = null;
     private CameraCalibrationCoefficients styxCalibration;
 
-    private boolean calibrating = false;
+    private volatile boolean calibrating = false;
 
     private static final FrameThresholdType PROCESSING_TYPE = FrameThresholdType.NONE;
 
@@ -184,7 +185,7 @@ public class Calibrate3dPipeline
      * JPEG from the exact same frame.
      */
     private CVPipelineResult processStyx(StyxFrame frame) {
-        if (calibrating) {
+        if (calibrating || !styxPreviewEnabled) {
             return new CVPipelineResult(frame.sequenceID, 0, 0, List.of(), frame);
         }
         String boardJson = null;
@@ -226,7 +227,13 @@ public class Calibrate3dPipeline
         return new CVPipelineResult(frame.sequenceID, 0, 0, List.of(), frame);
     }
 
-    private void clearStyxBoardPreview() {
+    /** Marks a new calibration session as active so Styx live board preview may run. */
+    public void beginCalibration() {
+        styxPreviewEnabled = true;
+    }
+
+    public void clearStyxBoardPreview() {
+        styxPreviewEnabled = false;
         long handle = styxPreviewHandle;
         styxPreviewHandle = 0;
         styxPreviewBoardJson = null;

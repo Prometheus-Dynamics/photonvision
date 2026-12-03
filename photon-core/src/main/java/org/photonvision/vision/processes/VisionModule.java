@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import org.opencv.core.Size;
 import org.photonvision.common.configuration.CameraConfiguration;
@@ -454,6 +455,7 @@ public class VisionModule implements AutoCloseable {
 
         settings.cameraAutoExposure = true;
 
+        pipelineManager.calibration3dPipeline.beginCalibration();
         setPipeline(PipelineManager.CAL_3D_INDEX);
         pipelineManager.calibration3dPipeline.broadcastState();
     }
@@ -485,6 +487,23 @@ public class VisionModule implements AutoCloseable {
         pipelineManager.setCalibrationMode(false);
 
         setPipeline(pipelineManager.getRequestedIndex());
+        // Wait for the VisionRunner thread to switch out of Calibrate3dPipeline and clear the Styx
+        // board preview before broadcasting fullsettings, so neither the UI nor the stream can
+        // remain stuck in calibration mode.
+        Runnable leaveCalibration =
+                () -> {
+                    pipelineManager.getCurrentPipeline();
+                    pipelineManager.calibration3dPipeline.clearStyxBoardPreview();
+                };
+        if (visionRunner.isRunning()) {
+            try {
+                visionRunner.runSynchronously(leaveCalibration).get(2, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                logger.warn("Timed out waiting for VisionRunner to leave calibration mode: " + e);
+            }
+        } else {
+            leaveCalibration.run();
+        }
 
         if (ret != null) {
             logger.debug("Saving calibration...");

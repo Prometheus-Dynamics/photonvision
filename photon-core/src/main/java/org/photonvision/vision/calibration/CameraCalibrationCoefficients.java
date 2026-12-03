@@ -341,9 +341,18 @@ public class CameraCalibrationCoefficients implements Releasable {
         mrcalIntrinsics[1] = core.get(1, 1);
         mrcalIntrinsics[2] = core.get(0, 2);
         mrcalIntrinsics[3] = core.get(1, 2);
-        // distortion
-        System.arraycopy(
-                this.getDistCoeffsArr(), 0, mrcalIntrinsics, 4, this.getDistCoeffsArr().length);
+        // distortion: MrCalJNI.computeUncertainty() only implements LENSMODEL_OPENCV8
+        // ([k1, k2, p1, p2, k3, k4, k5, k6]). Copying OpenCV fisheye [k1, k2, k3, k4] directly
+        // stuffs k3, k4 into tangential slots p1, p2 and breaks unprojection with NaNs. For
+        // fisheye models, fit an equivalent pole-free, monotonic radial-only OpenCV8 rational
+        // model (p1 = p2 = 0).
+        if (this.lensmodel == CameraLensModel.LENSMODEL_OPENCV_FISHEYE) {
+            double[] equiv = fitOpenCv8RadialForFisheye(this.getDistCoeffsArr());
+            System.arraycopy(equiv, 0, mrcalIntrinsics, 4, equiv.length);
+        } else {
+            double[] dist = this.getDistCoeffsArr();
+            System.arraycopy(dist, 0, mrcalIntrinsics, 4, Math.min(dist.length, 8));
+        }
 
         var uncertainty = // x, y, uncertainty
                 MrCalJNI.computeUncertainty(
@@ -365,5 +374,154 @@ public class CameraCalibrationCoefficients implements Releasable {
         }
 
         return Arrays.asList(uncertainty);
+    }
+
+    /**
+     * Fits a pole-free, strictly monotonic radial-only OpenCV8 distortion vector {@code [k1, k2, 0,
+     * 0, 0, k4, k5, 0]} whose rational mapping {@code r * (1 + k1*r^2 + k2*r^4) / (1 + k4*r^2 +
+     * k5*r^4)} approximates the OpenCV equidistant fisheye mapping {@code theta_d(atan(r))}. Falls
+     * back to a guaranteed-monotonic equidistant Padé approximation if the fit is ill-conditioned.
+     */
+    static double[] fitOpenCv8RadialForFisheye(double[] fisheyeCoeffs) {
+        // Guaranteed-monotonic equidistant atan(r)/r Padé fallback: [k1, k2, p1, p2, k3, k4, k5, k6]
+        final double[] equidistantFallback = {0.46, 0.01, 0.0, 0.0, 0.0, 0.77, 0.08, 0.0};
+        if (fisheyeCoeffs == null || fisheyeCoeffs.length == 0) {
+            return equidistantFallback;
+        }
+
+        double limit = Math.PI / 2.0 - 1e-4;
+        int monoSamples = 1024;
+        double thetaWell = 0.0;
+        double tdWell = 0.0;
+        for (int i = 1; i <= monoSamples; i++) {
+            double t = (limit * i) / monoSamples;
+            double td = evalFisheyeThetaD(t, fisheyeCoeffs);
+            double dtd = evalFisheyeThetaDDerivative(t, fisheyeCoeffs);
+            if (!Double.isFinite(td) || !Double.isFinite(dtd) || dtd < 0.5 || td <= tdWell) {
+                break;
+            }
+            thetaWell = t;
+            tdWell = td;
+        }
+        if (thetaWell < 0.1) {
+            return equidistantFallback;
+        }
+
+        // Solve regularized 4x4 normal equations for [k1, k2, k4, k5] over theta in [0.01, 82 deg].
+        int n = 200;
+        double maxTheta = Math.toRadians(82.0);
+        double[][] ata = new double[4][4];
+        double[] atb = new double[4];
+        for (int i = 0; i < n; i++) {
+            double t = 0.01 + (maxTheta - 0.01) * i / (n - 1);
+            double r = Math.tan(t);
+            double r2 = r * r;
+            double r4 = r2 * r2;
+            double td = t <= thetaWell ? evalFisheyeThetaD(t, fisheyeCoeffs) : tdWell + (t - thetaWell);
+            double target = td / r;
+            double w = 1.0 / (1.0 + Math.pow(r2, 1.5));
+            double[] row = {w * r2, w * r4, -w * target * r2, -w * target * r4};
+            double rhs = w * (target - 1.0);
+            for (int a = 0; a < 4; a++) {
+                atb[a] += row[a] * rhs;
+                for (int b = 0; b < 4; b++) {
+                    ata[a][b] += row[a] * row[b];
+                }
+            }
+        }
+        for (int a = 0; a < 4; a++) {
+            ata[a][a] += 1e-6;
+        }
+
+        double[] sol = solveLinear4x4(ata, atb);
+        if (sol == null) {
+            return equidistantFallback;
+        }
+        double k1 = sol[0], k2 = sol[1], k4 = sol[2], k5 = sol[3];
+        if (!Double.isFinite(k1)
+                || !Double.isFinite(k2)
+                || !Double.isFinite(k4)
+                || !Double.isFinite(k5)) {
+            return equidistantFallback;
+        }
+
+        // Verify pole-free denominator and strict monotonicity out to 88 deg.
+        double prevRd = -1.0;
+        double maxR = Math.tan(Math.toRadians(88.0));
+        int verifySamples = 1000;
+        for (int i = 0; i <= verifySamples; i++) {
+            double r = (maxR * i) / verifySamples;
+            double r2 = r * r;
+            double denom = 1.0 + k4 * r2 + k5 * r2 * r2;
+            if (!Double.isFinite(denom) || denom <= 0.1) {
+                return equidistantFallback;
+            }
+            double rd = r * (1.0 + k1 * r2 + k2 * r2 * r2) / denom;
+            if (!Double.isFinite(rd) || rd <= prevRd) {
+                return equidistantFallback;
+            }
+            prevRd = rd;
+        }
+        if (prevRd < 2.0) {
+            return equidistantFallback;
+        }
+
+        return new double[] {k1, k2, 0.0, 0.0, 0.0, k4, k5, 0.0};
+    }
+
+    private static double evalFisheyeThetaD(double theta, double[] coeffs) {
+        double t2 = theta * theta;
+        double tPow = t2;
+        double poly = 1.0;
+        for (double k : coeffs) {
+            poly += k * tPow;
+            tPow *= t2;
+        }
+        return theta * poly;
+    }
+
+    private static double evalFisheyeThetaDDerivative(double theta, double[] coeffs) {
+        double t2 = theta * theta;
+        double tPow = t2;
+        double deriv = 1.0;
+        for (int i = 0; i < coeffs.length; i++) {
+            deriv += (2 * i + 3) * coeffs[i] * tPow;
+            tPow *= t2;
+        }
+        return deriv;
+    }
+
+    private static double[] solveLinear4x4(double[][] a, double[] b) {
+        double[][] m = new double[4][5];
+        for (int i = 0; i < 4; i++) {
+            System.arraycopy(a[i], 0, m[i], 0, 4);
+            m[i][4] = b[i];
+        }
+        for (int col = 0; col < 4; col++) {
+            int pivot = col;
+            for (int r = col + 1; r < 4; r++) {
+                if (Math.abs(m[r][col]) > Math.abs(m[pivot][col])) {
+                    pivot = r;
+                }
+            }
+            if (Math.abs(m[pivot][col]) < 1e-12) {
+                return null;
+            }
+            double[] tmp = m[col];
+            m[col] = m[pivot];
+            m[pivot] = tmp;
+            double div = m[col][col];
+            for (int j = col; j < 5; j++) {
+                m[col][j] /= div;
+            }
+            for (int r = 0; r < 4; r++) {
+                if (r == col) continue;
+                double factor = m[r][col];
+                for (int j = col; j < 5; j++) {
+                    m[r][j] -= factor * m[col][j];
+                }
+            }
+        }
+        return new double[] {m[0][4], m[1][4], m[2][4], m[3][4]};
     }
 }

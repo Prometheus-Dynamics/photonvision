@@ -54,6 +54,128 @@ pub enum Board {
     Charuco(CharucoBoard),
 }
 
+impl Board {
+    /// Whether `self` and `other` describe the same calibration board pattern (so a cached
+    /// [`BoardDetector`] can be reused without rebuilding its dictionary).
+    pub fn same_pattern(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Board::Chessboard(a), Board::Chessboard(b)) => {
+                a.inner_cols() == b.inner_cols()
+                    && a.inner_rows() == b.inner_rows()
+                    && (a.square_size() - b.square_size()).abs() < 1e-12
+            }
+            (Board::Charuco(a), Board::Charuco(b)) => {
+                a.squares_x() == b.squares_x()
+                    && a.squares_y() == b.squares_y()
+                    && a.dictionary() == b.dictionary()
+                    && a.layout() == b.layout()
+                    && (a.square_size() - b.square_size()).abs() < 1e-12
+                    && (a.marker_size() - b.marker_size()).abs() < 1e-12
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Reusable calibration-board detector that caches the underlying `ChessboardDetector` or
+/// `CharucoDetector` (avoiding per-frame 1000-tag ArUco dictionary construction).
+pub enum BoardDetector {
+    Chessboard {
+        board: ChessboardBoard,
+        detector: ChessboardDetector,
+    },
+    Charuco {
+        board: CharucoBoard,
+        detector: CharucoDetector,
+    },
+}
+
+impl BoardDetector {
+    pub fn new(board: Board) -> Self {
+        match board {
+            Board::Chessboard(b) => Self::Chessboard {
+                detector: ChessboardDetector::new(b),
+                board: b,
+            },
+            Board::Charuco(b) => Self::Charuco {
+                detector: CharucoDetector::new(b.clone()),
+                board: b,
+            },
+        }
+    }
+
+    pub fn matches(&self, other: &Board) -> bool {
+        match (self, other) {
+            (Self::Chessboard { board, .. }, Board::Chessboard(b)) => {
+                Board::Chessboard(*board).same_pattern(&Board::Chessboard(*b))
+            }
+            (Self::Charuco { board, .. }, Board::Charuco(b)) => {
+                Board::Charuco(board.clone()).same_pattern(&Board::Charuco(b.clone()))
+            }
+            _ => false,
+        }
+    }
+
+    pub fn inner_size(&self) -> (usize, usize) {
+        match self {
+            Self::Chessboard { board, .. } => {
+                (board.inner_cols() as usize, board.inner_rows() as usize)
+            }
+            Self::Charuco { board, .. } => (
+                board.squares_x().saturating_sub(1) as usize,
+                board.squares_y().saturating_sub(1) as usize,
+            ),
+        }
+    }
+
+    /// Finds the board (including partial ChArUco marker/corner overlays for live preview).
+    pub fn detect_preview(&mut self, frame: &FrameLease) -> Result<Option<BoardDetection>, String> {
+        match self {
+            Self::Chessboard { board, detector } => {
+                let found = detector
+                    .detect_frame(frame)
+                    .map_err(|e| format!("chessboard detection failed: {e:?}"))?;
+                Ok(found
+                    .filter(|d| d.corners.len() == board.corner_count())
+                    .map(|d| BoardDetection {
+                        valid: true,
+                        ids: (0..d.corners.len() as u32).collect(),
+                        corners: d.corners,
+                        marker_quads: Vec::new(),
+                    }))
+            }
+            Self::Charuco { detector, .. } => {
+                let found = detector
+                    .detect(frame)
+                    .map_err(|e| format!("ChArUco detection failed: {e:?}"))?;
+                Ok(found
+                    .filter(|d| !d.corners.is_empty() || !d.markers.is_empty())
+                    .map(|d| BoardDetection {
+                        valid: d.corners.len() >= MIN_CHARUCO_CORNERS,
+                        ids: d.corners.iter().map(|c| c.id).collect(),
+                        corners: d.corners.iter().map(|c| c.position).collect(),
+                        marker_quads: d
+                            .markers
+                            .iter()
+                            .map(|m| {
+                                [
+                                    m.corners[0].u,
+                                    m.corners[0].v,
+                                    m.corners[1].u,
+                                    m.corners[1].v,
+                                    m.corners[2].u,
+                                    m.corners[2].v,
+                                    m.corners[3].u,
+                                    m.corners[3].v,
+                                ]
+                            })
+                            .collect(),
+                    }))
+            }
+        }
+    }
+}
+
 impl BoardConfig {
     /// Parse and validate a board description (JSON).
     pub fn parse(json: &str) -> Result<Board, String> {
@@ -171,50 +293,7 @@ pub fn detect(board: &Board, frame: &FrameLease) -> Result<Option<BoardDetection
 
 /// Finds the board (including partial ChArUco marker/corner overlays for live calibration preview).
 pub fn detect_preview(board: &Board, frame: &FrameLease) -> Result<Option<BoardDetection>, String> {
-    match board {
-        Board::Chessboard(board) => {
-            let found = ChessboardDetector::new(*board)
-                .detect_frame(frame)
-                .map_err(|e| format!("chessboard detection failed: {e:?}"))?;
-            Ok(found
-                .filter(|d| d.corners.len() == board.corner_count())
-                .map(|d| BoardDetection {
-                    valid: true,
-                    ids: (0..d.corners.len() as u32).collect(),
-                    corners: d.corners,
-                    marker_quads: Vec::new(),
-                }))
-        }
-        Board::Charuco(board) => {
-            let mut detector = CharucoDetector::new(board.clone());
-            let found = detector
-                .detect(frame)
-                .map_err(|e| format!("ChArUco detection failed: {e:?}"))?;
-            Ok(found
-                .filter(|d| !d.corners.is_empty() || !d.markers.is_empty())
-                .map(|d| BoardDetection {
-                    valid: d.corners.len() >= MIN_CHARUCO_CORNERS,
-                    ids: d.corners.iter().map(|c| c.id).collect(),
-                    corners: d.corners.iter().map(|c| c.position).collect(),
-                    marker_quads: d
-                        .markers
-                        .iter()
-                        .map(|m| {
-                            [
-                                m.corners[0].u,
-                                m.corners[0].v,
-                                m.corners[1].u,
-                                m.corners[1].v,
-                                m.corners[2].u,
-                                m.corners[2].v,
-                                m.corners[3].u,
-                                m.corners[3].v,
-                            ]
-                        })
-                        .collect(),
-                }))
-        }
-    }
+    BoardDetector::new(board.clone()).detect_preview(frame)
 }
 
 /// One accepted snapshot: corner ids and the pixels of those corners.

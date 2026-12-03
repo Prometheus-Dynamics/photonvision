@@ -25,7 +25,7 @@ use styx_controls::{Control, ControlValue, FrameMetadata, Hop, MadeBy};
 use styx_format::FourCc;
 use styx_frame::FrameLease;
 use styx_jpeg::{JpegEncoder, PlanarInput};
-use styx_socket::{Frame, Next, ReadError, Reader, StreamEnd};
+use styx_socket::{Frame, Next, ReadError, Reader, StreamEnd, Torn};
 
 use crate::calibrate::{self, Board};
 use crate::config::PipelineConfig;
@@ -446,8 +446,12 @@ impl RawPreview {
                 }
             };
             let extracted = extract_raw_planes(job.frame.lease(), PREVIEW_SCALE_WIDTH as usize, &mut scratch);
+            let intact = job.frame.check().is_ok();
             // Release the ring frame back to styx-service before rotation and JPEG encoding.
             drop(job.frame);
+            if !intact {
+                continue;
+            }
             let Some(planes) = extracted else {
                 continue;
             };
@@ -830,21 +834,62 @@ fn reconfigured(error: &ReadError) -> bool {
     )
 }
 
+/// Whether `error` means the producer cut this reader off (`ConsumerFault` — e.g. slow detection
+/// or a JVM GC pause held a buffer past the ring's keep window at high FPS) or replaced its pool.
+/// In both cases the camera is still running: drop the reader and any frames held from it, and
+/// connect again.
+fn cut_off(error: &ReadError) -> bool {
+    matches!(
+        error,
+        ReadError::Ended(StreamEnd::ConsumerFault) | ReadError::PoolChanged { .. }
+    )
+}
+
 /// What a reader gave: a frame, a stall or resume edge, the stream ended for a run-time change,
-/// or nothing before the deadline.
+/// the producer cut this reader off, or nothing before the deadline.
+#[allow(clippy::large_enum_variant)]
 enum Got {
     Frame(Frame),
     Edge,
     Reconfigured,
+    CutOff,
     Timeout,
 }
 
-/// Reads the next frame of `reader` before `deadline`. A stall or resume edge is returned as
-/// such, so the pairing can flush.
+/// How [`drain_levels`] ended: still open, ended for a run-time reconfigure, or cut off by the
+/// producer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LevelEnd {
+    Open,
+    Reconfigured,
+    CutOff,
+}
+
+/// Result of detecting on one frame: a packed record, or a discarded torn frame/level whose SHM
+/// buffer was reused by the producer while detection ran.
+enum DetectOutcome {
+    Record(Vec<u8>),
+    FrameTorn(Torn),
+    LevelTorn(Torn),
+}
+
+/// Reads the newest available frame of `reader` before `deadline`, dropping older already-queued
+/// frames so high-FPS streams do not fall behind the ring's keep window. A stall or resume edge is
+/// returned as such, so the pairing can flush.
 fn next_from(reader: &mut Reader, deadline: Instant) -> Result<Got, String> {
     loop {
         match reader.next_event() {
-            Ok(Next::Frame(frame)) => return Ok(Got::Frame(frame)),
+            Ok(Next::Frame(mut newest)) => loop {
+                match reader.next_event() {
+                    Ok(Next::Frame(newer)) => newest = newer,
+                    Ok(Next::Idle) => return Ok(Got::Frame(newest)),
+                    Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => return Ok(Got::Edge),
+                    Err(e) if reconfigured(&e) => return Ok(Got::Reconfigured),
+                    Err(e) if cut_off(&e) => return Ok(Got::CutOff),
+                    Err(ReadError::Ended(_)) => return Err("the camera stopped".into()),
+                    Err(e) => return Err(format!("the camera failed: {e:?}")),
+                }
+            },
             Ok(Next::Idle) => {
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
@@ -854,6 +899,7 @@ fn next_from(reader: &mut Reader, deadline: Instant) -> Result<Got, String> {
             }
             Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => return Ok(Got::Edge),
             Err(e) if reconfigured(&e) => return Ok(Got::Reconfigured),
+            Err(e) if cut_off(&e) => return Ok(Got::CutOff),
             Err(ReadError::Ended(_)) => return Err("the camera stopped".into()),
             Err(e) => return Err(format!("the camera failed: {e:?}")),
         }
@@ -861,9 +907,13 @@ fn next_from(reader: &mut Reader, deadline: Instant) -> Result<Got, String> {
 }
 
 /// Takes every level the ISP output 1 reader has ready, without waiting, into `pairer`. A level
-/// stream ended for a run-time change is `Ok` with `true`: the reader is done, and connects again
-/// when ISP output 0 does.
-fn drain_levels(reader: &mut Reader, pairer: &mut Pairer<Frame, Frame>) -> Result<(Vec<Emit<Frame, Frame>>, bool), String> {
+/// stream ended for a run-time change returns [`LevelEnd::Reconfigured`] (reconnects when ISP
+/// output 0 does); a cut-off level stream returns [`LevelEnd::CutOff`] so the session can
+/// reconnect ISP output 1 immediately without losing ISP output 0.
+fn drain_levels(
+    reader: &mut Reader,
+    pairer: &mut Pairer<Frame, Frame>,
+) -> Result<(Vec<Emit<Frame, Frame>>, LevelEnd), String> {
     let mut out = Vec::new();
     loop {
         match reader.next_event() {
@@ -872,11 +922,15 @@ fn drain_levels(reader: &mut Reader, pairer: &mut Pairer<Frame, Frame>) -> Resul
                     out.extend(pairer.push_level(frame.lease().id(), made, frame));
                 }
             }
-            Ok(Next::Idle) => return Ok((out, false)),
+            Ok(Next::Idle) => return Ok((out, LevelEnd::Open)),
             Ok(Next::Stalled(_)) | Ok(Next::Resumed { .. }) => out.extend(pairer.flush()),
             Err(e) if reconfigured(&e) => {
                 out.extend(pairer.flush());
-                return Ok((out, true));
+                return Ok((out, LevelEnd::Reconfigured));
+            }
+            Err(e) if cut_off(&e) => {
+                out.extend(pairer.flush());
+                return Ok((out, LevelEnd::CutOff));
             }
             Err(e) => return Err(format!("the level stream failed: {e:?}")),
         }
@@ -1117,21 +1171,40 @@ impl Session {
     /// change: ISP output 0 on its path, and ISP output 1 when the service publishes it now. Frames
     /// held for pairing were flushed first; the next frame's crop is read again.
     fn reconnect(&self, capture: &mut Capture) -> Result<(), String> {
+        self.reconnect_readers(capture)?;
+        capture.reconfigures += 1;
+        Ok(())
+    }
+
+    /// Reconnects both readers after the producer cut this reader off (`ConsumerFault` / `Torn`)
+    /// or replaced its pool. Drops any stale raw-preview job held from the cut-off reader first so
+    /// its SHM hold is released immediately.
+    fn recover_cut_off(&self, capture: &mut Capture) -> Result<(), String> {
+        self.reconnect_readers(capture)
+    }
+
+    fn reconnect_readers(&self, capture: &mut Capture) -> Result<(), String> {
         capture.frames = None;
         capture.levels = None;
+        lock(&self.raw.job).take();
         capture.frames = Some(
             reconnect_within(&self.isp0)
-                .map_err(|e| format!("the camera did not come back after a run-time change: {e}"))?,
+                .map_err(|e| format!("the camera did not come back after reconnecting: {e}"))?,
         );
+        self.reconnect_levels(capture);
+        capture.crop_stale = true;
+        Ok(())
+    }
+
+    /// Reconnects ISP output 1 when available; falls back to full-frame detection on failure.
+    fn reconnect_levels(&self, capture: &mut Capture) {
+        capture.levels = None;
         if self.level_path.exists() {
             match connect_within(self.level_path.clone()) {
                 Ok(reader) => capture.levels = Some(reader),
-                Err(e) => eprintln!("photonstyx: no pyramid level after a run-time change ({e}): detecting on the full frame"),
+                Err(e) => eprintln!("photonstyx: no pyramid level after reconnecting ({e}): detecting on the full frame"),
             }
         }
-        capture.crop_stale = true;
-        capture.reconfigures += 1;
-        Ok(())
     }
 
     /// The made-by of the last frame (PiSP or soft), `None` before the first frame.
@@ -1258,6 +1331,15 @@ impl Session {
                 self.reconnect(capture)?;
                 out
             }
+            Got::CutOff => {
+                // The producer cut this reader off (e.g. detection or a JVM pause exceeded the
+                // ring's keep window at high FPS). Drop any frames still held from the cut-off
+                // reader and reconnect cleanly instead of failing the session.
+                eprintln!("photonstyx: ISP0 reader cut off by producer; dropping held frames and reconnecting");
+                let _ = capture.pairer.flush();
+                self.recover_cut_off(capture)?;
+                return Ok(true);
+            }
             Got::Frame(frame) => {
                 if capture.crop_stale {
                     capture.crop_stale = false;
@@ -1266,10 +1348,17 @@ impl Session {
                 // Levels that are ready now go first: they may pair with the frame held from the last call.
                 let mut out = match capture.levels.as_mut() {
                     Some(levels) => {
-                        let (out, ended) = drain_levels(levels, &mut capture.pairer)?;
-                        if ended {
-                            // Its new stream is connected with ISP output 0's, when that ends.
-                            capture.levels = None;
+                        let (out, end) = drain_levels(levels, &mut capture.pairer)?;
+                        match end {
+                            LevelEnd::Open => {}
+                            LevelEnd::Reconfigured => {
+                                // Its new stream is connected with ISP output 0's, when that ends.
+                                capture.levels = None;
+                            }
+                            LevelEnd::CutOff => {
+                                eprintln!("photonstyx: ISP1 level reader cut off by producer; reconnecting");
+                                self.reconnect_levels(capture);
+                            }
                         }
                         out
                     }
@@ -1281,15 +1370,50 @@ impl Session {
                 out
             }
         };
+        let mut frame_torn: Option<Torn> = None;
         for (frame, level) in emitted {
-            let record = self.detect(capture, frame, level)?;
-            capture.ready.push_back(record);
+            match self.detect(capture, frame, level)? {
+                DetectOutcome::Record(record) => capture.ready.push_back(record),
+                DetectOutcome::FrameTorn(torn) => {
+                    frame_torn = Some(torn);
+                    // Break so any remaining emitted frames from the cut-off reader drop before
+                    // we reconnect.
+                    break;
+                }
+                DetectOutcome::LevelTorn(torn) => {
+                    eprintln!(
+                        "photonstyx: level buffer {} was reused during detection; dropping frame and reconnecting level stream",
+                        torn.buffer
+                    );
+                    self.reconnect_levels(capture);
+                }
+            }
+        }
+        if let Some(torn) = frame_torn {
+            eprintln!(
+                "photonstyx: frame buffer {} was reused during detection; dropping frame and reconnecting",
+                torn.buffer
+            );
+            let _ = capture.pairer.flush();
+            self.recover_cut_off(capture)?;
         }
         Ok(true)
     }
 
     /// Detects on one ISP output 0 frame with its level (or none) and packs its record.
-    fn detect(&self, capture: &mut Capture, frame: Frame, level: Option<Frame>) -> Result<Vec<u8>, String> {
+    ///
+    /// If the producer reused the frame's or level's SHM buffer while detection ran (e.g. a slow
+    /// frame or JVM GC pause at high FPS), returns [`DetectOutcome::FrameTorn`] or
+    /// [`DetectOutcome::LevelTorn`] without mutating sequence numbers, calibration snapshot
+    /// requests, or preview streams so the caller can drop the frame and reconnect cleanly.
+    fn detect(&self, capture: &mut Capture, frame: Frame, level: Option<Frame>) -> Result<DetectOutcome, String> {
+        if let Err(torn) = frame.check() {
+            return Ok(DetectOutcome::FrameTorn(torn));
+        }
+        if let Some(Err(torn)) = level.as_ref().map(Frame::check) {
+            return Ok(DetectOutcome::LevelTorn(torn));
+        }
+
         let taken = monotonic_ns();
         // Hops and the exposure midpoint are CLOCK_MONOTONIC; the result is on CLOCK_BOOTTIME
         // (PhotonVision's latency).
@@ -1303,9 +1427,6 @@ impl Session {
         // When the scene was imaged: the middle of the frame's exposure (see `exposure_midpoint_ns`).
         let capture_nanos = (exposure_midpoint_ns(meta.sensor_timestamp_ns, meta.exposure_us) as i64) + boot_offset;
         let hops = frame_hops(&meta);
-        capture.sequence += 1;
-        capture.made_by = made;
-        let record_sequence = capture.sequence;
 
         let level_lease = level.as_ref().map_or(picture, |l| l.lease());
         let rotation = Rotation::from_u8(self.rotation.load(Ordering::Relaxed));
@@ -1314,31 +1435,57 @@ impl Session {
             Some(detector) => detector.process(picture, level_lease, rotation)?,
             None => Detections::default(),
         };
-        let board = if let Some(board_cfg) = capture.board_request.take() {
+        let mut new_board_overlay: Option<Option<BoardOverlay>> = None;
+        let mut new_snapshot_jpeg: Option<Option<Vec<u8>>> = None;
+        let mut consumed_board_request = false;
+        let mut updated_preview_ns = false;
+        let board = if let Some(board_cfg) = capture.board_request.as_ref() {
             let (rec, overlay) =
-                detect_board_with_overlay(&board_cfg, picture, width, height, rotation);
-            capture.last_board_overlay = overlay;
-            capture.board_preview_last_ns = detect_start;
-            *lock(&self.snapshot_jpeg) = if rec.found {
+                detect_board_with_overlay(board_cfg, picture, width, height, rotation);
+            new_board_overlay = Some(overlay);
+            updated_preview_ns = true;
+            consumed_board_request = true;
+            new_snapshot_jpeg = Some(if rec.found {
                 encode_full_snapshot_jpeg(picture, rotation)
             } else {
                 None
-            };
+            });
             Some(rec)
         } else if let Some(preview_board) = capture.board_preview.as_ref() {
             if detect_start.saturating_sub(capture.board_preview_last_ns) >= BOARD_PREVIEW_INTERVAL_NS
             {
                 let (_rec, overlay) =
                     detect_board_with_overlay(preview_board, picture, width, height, rotation);
-                capture.last_board_overlay = overlay;
-                capture.board_preview_last_ns = detect_start;
+                new_board_overlay = Some(overlay);
+                updated_preview_ns = true;
             }
             None
         } else {
             None
         };
-        frame.check().map_err(|e| format!("the frame was reused while detected on: {e:?}"))?;
+        if let Err(torn) = frame.check() {
+            return Ok(DetectOutcome::FrameTorn(torn));
+        }
+        if let Some(Err(torn)) = level.as_ref().map(Frame::check) {
+            return Ok(DetectOutcome::LevelTorn(torn));
+        }
         let detect_end = monotonic_ns();
+
+        capture.sequence += 1;
+        capture.made_by = made;
+        let record_sequence = capture.sequence;
+        if consumed_board_request {
+            capture.board_request = None;
+        }
+        if let Some(overlay) = new_board_overlay {
+            capture.last_board_overlay = overlay;
+        }
+        if updated_preview_ns {
+            capture.board_preview_last_ns = detect_start;
+        }
+        if let Some(jpeg) = new_snapshot_jpeg {
+            *lock(&self.snapshot_jpeg) = jpeg;
+        }
 
         let (rot_w, rot_h) = rotation.size(width as usize, height as usize);
 
@@ -1383,7 +1530,7 @@ impl Session {
             board,
         };
         record.stages[7] = boot(Some(monotonic_ns()));
-        Ok(pack::encode(&record))
+        Ok(DetectOutcome::Record(pack::encode(&record)))
     }
 
     /// The newest raw JPEG (full colour when NV12/I420, rotated per session orientation),
@@ -1624,7 +1771,247 @@ mod tests {
             ENDED_RECONFIGURED
         ))));
         assert!(!reconfigured(&ReadError::Ended(StreamEnd::Closed)));
+        assert!(!reconfigured(&ReadError::Ended(StreamEnd::ConsumerFault)));
         assert!(!reconfigured(&ReadError::Ended(StreamEnd::Unknown(99))));
+    }
+
+    #[test]
+    fn cut_off_recognises_consumer_fault_and_pool_changed() {
+        assert!(cut_off(&ReadError::Ended(StreamEnd::ConsumerFault)));
+        assert!(cut_off(&ReadError::PoolChanged { generation: 2 }));
+        assert!(!cut_off(&ReadError::Ended(StreamEnd::Reconfigured)));
+        assert!(!cut_off(&ReadError::Ended(StreamEnd::Closed)));
+        assert!(!cut_off(&ReadError::Ended(StreamEnd::DeviceFailed)));
+    }
+
+    #[test]
+    fn next_from_drains_queued_frames_to_the_newest() {
+        use std::os::unix::net::UnixListener;
+        use styx_format::{FourCc, MediaFormat, Resolution};
+        use styx_frame::{FrameEntry, packed_layouts};
+        use styx_socket::{Limits, Producer, ProducerConfig};
+
+        let sock = std::env::temp_dir().join(format!(
+            "photon-styx-latest-{}-{}.sock",
+            std::process::id(),
+            monotonic_ns()
+        ));
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).expect("bind socket");
+
+        let (w, h) = (32u32, 16u32);
+        let format = MediaFormat::with_defaults(FourCc::GREY, Resolution::new(w, h).unwrap());
+        let layouts = packed_layouts(FourCc::GREY, w, h, None, None).unwrap();
+        let mut producer = Producer::new(ProducerConfig {
+            payload: layouts.span().unwrap(),
+            buffers: 6,
+            history: 8,
+        })
+        .expect("producer");
+
+        let connect_path = sock.clone();
+        let connecting = std::thread::spawn(move || {
+            Reader::connect(UnixStream::connect(connect_path).expect("connect")).expect("reader")
+        });
+        let (stream, _) = listener.accept().expect("accept");
+        producer.accept(stream, Limits::default()).expect("producer accept");
+        let mut reader = connecting.join().expect("reader join");
+
+        let mut user = [0u8; 512];
+        let ulen = FrameMetadata::default().to_bytes(&mut user);
+        MadeBy::Pisp.mark(&mut user[..ulen]);
+
+        for id in 1..=3u64 {
+            let mut lease = producer
+                .begin(FrameEntry::new(id, id * 1_000_000, format, layouts))
+                .expect("begin");
+            lease.write().unwrap().bytes().fill(id as u8);
+            producer.publish_with(lease, &user[..ulen]).expect("publish");
+        }
+
+        let got = next_from(&mut reader, Instant::now() + Duration::from_secs(1))
+            .expect("next_from");
+        match got {
+            Got::Frame(frame) => assert_eq!(frame.lease().id(), 3, "must drain to newest frame"),
+            _ => panic!("expected newest frame"),
+        }
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
+    fn torn_frame_is_dropped_without_mutating_state_and_session_recovers_by_reconnecting() {
+        use std::os::unix::net::UnixListener;
+        use std::sync::mpsc;
+        use styx_format::{FourCc, MediaFormat, Resolution};
+        use styx_frame::{FrameEntry, packed_layouts};
+        use styx_socket::{Limits, Producer, ProducerConfig};
+
+        let sock = std::env::temp_dir().join(format!(
+            "photon-styx-torn-{}-{}.sock",
+            std::process::id(),
+            monotonic_ns()
+        ));
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).expect("bind socket");
+
+        let (w, h) = (32u32, 16u32);
+        let format = MediaFormat::with_defaults(FourCc::GREY, Resolution::new(w, h).unwrap());
+        let layouts = packed_layouts(FourCc::GREY, w, h, None, None).unwrap();
+        let mut producer = Producer::new(ProducerConfig {
+            payload: layouts.span().unwrap(),
+            buffers: 3,
+            history: 8,
+        })
+        .expect("producer");
+        // Reserve 1 buffer and limit hold time to 10 ms so holding frame 1 causes a real cut-off
+        // and buffer reuse (`Torn`), reproducing the 162 FPS GC/detection overrun.
+        producer.set_reserve(1);
+        let limits = Limits {
+            max_held: 2,
+            max_hold: Some(Duration::from_millis(10)),
+        };
+
+        let mut user = [0u8; 512];
+        let ulen = FrameMetadata::default().to_bytes(&mut user);
+        MadeBy::Pisp.mark(&mut user[..ulen]);
+
+        let (tx_ctrl, rx_ctrl) = mpsc::channel::<&'static str>();
+        let (tx_done, rx_done) = mpsc::channel::<()>();
+
+        let server = std::thread::spawn(move || {
+            let publish_id = |p: &mut Producer, id: u64| {
+                let mut lease = p
+                    .begin(FrameEntry::new(id, id * 1_000_000, format, layouts))
+                    .expect("begin");
+                lease.write().unwrap().bytes().fill(id as u8);
+                p.publish_with(lease, &user[..ulen]).expect("publish");
+            };
+
+            // 1. Accept initial session reader and publish frame 1.
+            let (s1, _) = listener.accept().expect("accept 1");
+            producer.accept(s1, limits).expect("producer accept 1");
+            publish_id(&mut producer, 1);
+            tx_done.send(()).unwrap();
+
+            // 2. Wait until test holds frame 1, then publish while sleeping past max_hold so the
+            // producer observes the hold, cuts off the reader, and reuses frame 1's buffer (`Torn`).
+            assert_eq!(rx_ctrl.recv().unwrap(), "tear");
+            let mut next_id = 2u64;
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while !producer.readers()[0].cut_off {
+                assert!(Instant::now() < deadline, "producer never cut off reader");
+                let _ = producer.begin(FrameEntry::new(
+                    next_id,
+                    next_id * 1_000_000,
+                    format,
+                    layouts,
+                ));
+                next_id += 1;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            for _ in 0..5 {
+                publish_id(&mut producer, next_id);
+                next_id += 1;
+            }
+            tx_done.send(()).unwrap();
+
+            // 3. Accept the session's reconnected reader and publish two fresh frames so the
+            // unpaired first frame emits immediately without waiting for an ISP1 level.
+            let (s2, _) = listener.accept().expect("accept 2");
+            producer.accept(s2, Limits::default()).expect("producer accept 2");
+            publish_id(&mut producer, next_id);
+            std::thread::sleep(Duration::from_millis(20));
+            publish_id(&mut producer, next_id + 1);
+            tx_done.send(()).unwrap();
+
+            // Keep producer alive until test finishes reading frame 7.
+            let _ = rx_ctrl.recv();
+        });
+
+        let initial_reader =
+            Reader::connect(UnixStream::connect(&sock).expect("connect 1")).expect("reader 1");
+        rx_done.recv().unwrap();
+
+        let missing_level = sock.with_extension("isp1.sock");
+        let session = Session {
+            capture: Mutex::new(Capture {
+                frames: Some(initial_reader),
+                levels: None,
+                pairer: Pairer::default(),
+                ready: VecDeque::new(),
+                detector: None,
+                processed_enabled: false,
+                draw: false,
+                sequence: 0,
+                board_request: Some(
+                    calibrate::BoardConfig::parse(
+                        r#"{"kind":"chessboard","squaresX":8,"squaresY":6,"squareM":0.025}"#,
+                    )
+                    .expect("board"),
+                ),
+                board_preview: None,
+                board_preview_last_ns: 0,
+                last_board_overlay: None,
+                made_by: None,
+                crop_stale: false,
+                reconfigures: 0,
+            }),
+            camera: "test-cam".into(),
+            control: Mutex::new(ControlClient::new(PathBuf::from("/nonexistent/control.sock"))),
+            crop: Mutex::new(None),
+            isp0: sock.clone(),
+            level_path: missing_level,
+            rotation: AtomicU8::new(Rotation::Deg0 as u8),
+            raw: Arc::new(RawPreview::new()),
+            raw_thread: Mutex::new(None),
+            processed: Arc::new(Processed::new()),
+            processed_thread: Mutex::new(None),
+            snapshot_jpeg: Mutex::new(None),
+        };
+
+        // Hold frame 1 from the initial reader while the producer cuts us off and reuses buffers.
+        let held_frame = {
+            let mut cap = lock(&session.capture);
+            match next_from(
+                cap.frames.as_mut().unwrap(),
+                Instant::now() + Duration::from_secs(1),
+            )
+            .expect("read frame 1")
+            {
+                Got::Frame(f) => f,
+                _ => panic!("expected frame 1"),
+            }
+        };
+        tx_ctrl.send("tear").unwrap();
+        rx_done.recv().unwrap();
+        assert!(held_frame.check().is_err(), "frame 1 must be torn");
+
+        // 1) `detect()` must return `FrameTorn` without advancing sequence or losing board_request.
+        {
+            let mut cap = lock(&session.capture);
+            let outcome = session.detect(&mut cap, held_frame, None).expect("detect must not error on Torn");
+            assert!(matches!(outcome, DetectOutcome::FrameTorn(_)));
+            assert_eq!(cap.sequence, 0, "torn frame must not increment sequence");
+            assert!(cap.board_request.is_some(), "torn frame must not consume board_request");
+        }
+
+        // 2) `Session::process()` sees `ConsumerFault` on the cut-off reader, reconnects cleanly
+        // without throwing an error, and returns a valid packed record for fresh frame 7.
+        let record = session
+            .process(Duration::from_secs(2))
+            .expect("process must recover from ConsumerFault")
+            .expect("expected fresh frame after reconnect");
+        assert!(!record.is_empty());
+        {
+            let cap = lock(&session.capture);
+            assert_eq!(cap.sequence, 1, "recovered frame advances sequence to 1");
+            assert_eq!(cap.reconfigures, 0, "cut-off recovery is not a mode reconfigure");
+            assert!(cap.board_request.is_none(), "preserved board_request ran on recovered frame");
+        }
+
+        let _ = tx_ctrl.send("done");
+        server.join().expect("server thread");
+        let _ = std::fs::remove_file(&sock);
     }
 
     #[test]

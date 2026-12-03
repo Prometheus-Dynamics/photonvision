@@ -152,6 +152,9 @@ public final class StyxCameras {
                     new BufferedReader(
                             new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
                 firstLine = reader.readLine();
+                while (reader.readLine() != null) {
+                    // Drain remaining stdout so lemnos-ctl never hits SIGPIPE / exit 1.
+                }
             }
             if (!proc.waitFor(LEMNOS_CTL_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
                 proc.destroyForcibly();

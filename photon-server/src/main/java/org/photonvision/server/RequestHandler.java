@@ -1009,7 +1009,17 @@ public class RequestHandler {
     }
 
     public static void onDeviceRestartRequest(Context ctx) {
-        ctx.status(HardwareManager.getInstance().restartDevice() ? 204 : 500);
+        ctx.status(204);
+        // Brief delay so Jetty finishes flushing the HTTP 204 response before the OS reboot
+        // terminates the JVM or closes the lemnosd IPC channel.
+        TimedTaskManager.getInstance()
+                .addOneShotTask(
+                        () -> {
+                            if (!HardwareManager.getInstance().restartDevice()) {
+                                logger.error("Device restart command exited non-zero");
+                            }
+                        },
+                        250);
     }
 
     @Json

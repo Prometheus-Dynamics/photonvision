@@ -163,15 +163,7 @@ const fisheyePixelToRay = (
   const fy = intrinsics[4];
   const cy = intrinsics[5];
 
-  if (
-    !isFinite(fx) ||
-    !isFinite(fy) ||
-    !isFinite(alpha) ||
-    !isFinite(cx) ||
-    !isFinite(cy) ||
-    fx <= 0 ||
-    fy <= 0
-  ) {
+  if (!isFinite(fx) || !isFinite(fy) || !isFinite(alpha) || !isFinite(cx) || !isFinite(cy) || fx <= 0 || fy <= 0) {
     return null;
   }
 
@@ -198,10 +190,7 @@ const fisheyePixelToRay = (
   return [rx / norm, ry / norm, rz / norm];
 };
 
-const angleBetweenRaysDeg = (
-  a: [number, number, number] | null,
-  b: [number, number, number] | null
-): number => {
+const angleBetweenRaysDeg = (a: [number, number, number] | null, b: [number, number, number] | null): number => {
   if (!a || !b) return NaN;
   const dot = Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
   if (!isFinite(dot)) return NaN;
@@ -217,10 +206,7 @@ const computePinholeFov = (
   const fy = intrinsics[4];
   const horizontal = 2 * Math.atan2(width / 2, fx) * (180 / Math.PI);
   const vertical = 2 * Math.atan2(height / 2, fy) * (180 / Math.PI);
-  const diagonal =
-    2 *
-    Math.atan2(Math.sqrt(width ** 2 + (height / (fy / fx)) ** 2) / 2, fx) *
-    (180 / Math.PI);
+  const diagonal = 2 * Math.atan2(Math.sqrt(width ** 2 + (height / (fy / fx)) ** 2) / 2, fx) * (180 / Math.PI);
   return { horizontal, vertical, diagonal };
 };
 
@@ -231,7 +217,8 @@ const computeFovFromCalibration = (
   intrinsics: number[],
   distortion: number[]
 ): { horizontal: number; vertical: number; diagonal: number } => {
-  if (lensModel !== CalibrationLensModels.OpenCVFisheye) {
+  // The stored lens model is a plain string (camelCase or lowercase key in the backend JSON).
+  if (lensModel !== (CalibrationLensModels.OpenCVFisheye as string)) {
     return computePinholeFov(width, height, intrinsics);
   }
 
@@ -246,15 +233,7 @@ const computeFovFromCalibration = (
   const fy = intrinsics[4];
   const cy = intrinsics[5];
 
-  if (
-    !isFinite(fx) ||
-    !isFinite(fy) ||
-    !isFinite(alpha) ||
-    !isFinite(cx) ||
-    !isFinite(cy) ||
-    fx <= 0 ||
-    fy <= 0
-  ) {
+  if (!isFinite(fx) || !isFinite(fy) || !isFinite(alpha) || !isFinite(cx) || !isFinite(cy) || fx <= 0 || fy <= 0) {
     return { horizontal: NaN, vertical: NaN, diagonal: NaN };
   }
 
@@ -331,7 +310,8 @@ const getUniqueVideoFormatsByResolution = (): VideoFormat[] => {
           format.mean = calib.meanErrors.reduce((a, b) => a + b, 0) / calib.meanErrors.length;
         else format.mean = NaN;
 
-        const lensModel = (calib as unknown as { lensModel?: string; lensmodel?: string }).lensModel ??
+        const lensModel =
+          (calib as unknown as { lensModel?: string; lensmodel?: string }).lensModel ??
           (calib as unknown as { lensModel?: string; lensmodel?: string }).lensmodel ??
           CalibrationLensModels.OpenCV;
         const fovs = computeFovFromCalibration(
@@ -380,8 +360,7 @@ watchEffect(() => {
   const uniqueFormats = getUniqueVideoResolutionStrings();
   const currentRes = useCameraSettingsStore().currentVideoFormat?.resolution;
   const currentResName = currentRes ? getResolutionString(currentRes) : undefined;
-  const matched =
-    currentResName !== undefined ? uniqueFormats.find((x) => x.name === currentResName) : undefined;
+  const matched = currentResName !== undefined ? uniqueFormats.find((x) => x.name === currentResName) : undefined;
   const currentIndex = matched ? matched.value : (uniqueFormats[0]?.value ?? 0);
   useStateStore().calibrationData.videoFormatIndex = currentIndex;
   uniqueVideoResolutionIndex.value = currentIndex;
@@ -395,10 +374,31 @@ const boardType = ref<CalibrationBoardTypes>(CalibrationBoardTypes.ChArUco);
 const useOldPattern = ref(false);
 const tagFamily = ref<CalibrationTagFamilies>(CalibrationTagFamilies.Dict_4X4_1000);
 const lensModel = ref<CalibrationLensModels>(CalibrationLensModels.OpenCV);
+// "OpenCV" in the stored names (LENSMODEL_OPENCV*) is only the format the result is saved in, the
+// camera-model layout PhotonLib and robot code read; it says nothing about what solves it. Users read
+// "(OpenCV)" as "this device can't calibrate", so the choices name the lens and the tooltip says so.
 const lensModelItems = [
-  { name: "Pinhole (OpenCV)", value: CalibrationLensModels.OpenCV },
-  { name: "Fisheye (OpenCV)", value: CalibrationLensModels.OpenCVFisheye }
+  { name: "Pinhole", value: CalibrationLensModels.OpenCV },
+  { name: "Fisheye", value: CalibrationLensModels.OpenCVFisheye }
 ];
+const lensModelTooltip =
+  "Lens distortion model: pinhole for most lenses, fisheye for wide-angle lenses. Either result is saved in " +
+  "OpenCV's camera-model format (the format PhotonLib and robot code read); that is only a file format, the " +
+  "calibration itself is solved on this device.";
+// On the Styx backend Eidos solves the calibration in photon-styx; mrcal only draws the uncertainty map.
+const styxBackend = computed(() => (useSettingsStore().general.acceleration ?? "").startsWith("Styx"));
+const solverAlertText = computed(() => {
+  const mrcal = useSettingsStore().general.mrCalWorking;
+  if (styxBackend.value)
+    return mrcal
+      ? "This device solves the calibration itself (Eidos). The result is saved in OpenCV's camera-model format."
+      : "This device solves the calibration itself (Eidos); only the uncertainty map is unavailable (mrcal failed to load).";
+  return mrcal
+    ? "Mrcal was successfully loaded and will be used!"
+    : "MrCal failed to load, check journalctl logs for details.";
+});
+// Styx solves without mrcal, so a missing mrcal is only a warning there.
+const solverAlertOk = computed(() => useSettingsStore().general.mrCalWorking || styxBackend.value);
 const requestedVideoFormatIndex = ref(0);
 const paperType = ref<CalibrationPaperTypes>(CalibrationPaperTypes.Letter);
 const paperOrientation = ref<"portrait" | "landscape">("portrait");
@@ -499,7 +499,7 @@ const downloadCalibBoard = async () => {
       doc.text(
         `${patternWidth.value} x ${patternHeight.value} | ${arucoTagFamilyNameFor(tagFamily.value)}\n` +
           `${squareSize.value}${dimensionUnit.value} squares | ${markerSize.value}${dimensionUnit.value} markers` +
-          (useOldPattern.value && patternHeight.value % 2 === 0 ? "\nOld OpenCV Pattern" : ""),
+          (useOldPattern.value && patternHeight.value % 2 === 0 ? "\nLegacy layout (top-left marker)" : ""),
         paperWidth - 1,
         1.0,
         { maxWidth: (paperWidth - 2.0) / 2, align: "right" }
@@ -683,7 +683,7 @@ const setSelectedVideoFormat = (format: VideoFormat) => {
             <pv-select
               v-model="lensModel"
               label="Lens Model"
-              tooltip="Lens distortion model to use during calibration and pose estimation"
+              :tooltip="lensModelTooltip"
               :select-cols="8"
               :items="lensModelItems"
               :disabled="isCalibrating"
@@ -774,9 +774,9 @@ const setSelectedVideoFormat = (format: VideoFormat) => {
             <pv-switch
               v-if="boardType === CalibrationBoardTypes.ChArUco"
               v-model="useOldPattern"
-              label="Old OpenCV Pattern"
+              label="Legacy Board Layout"
               :disabled="isCalibrating"
-              tooltip="If enabled, Photon will use the old OpenCV pattern for calibration (the top left square is a marker)."
+              tooltip="For ChArUco boards printed with the older layout, where the top-left square holds a marker (boards from OpenCV before 4.6 and older PhotonVision). It only changes which board is expected."
               :label-cols="4"
             />
             <pv-select
@@ -876,11 +876,16 @@ const setSelectedVideoFormat = (format: VideoFormat) => {
             v-if="useCameraSettingsStore().currentPipelineSettings.cameraRedGain !== -1"
             v-model="useCameraSettingsStore().currentPipelineSettings.cameraRedGain"
             :disabled="serviceManaged('redGain') !== undefined"
-            :label="serviceManaged('redGain') !== undefined ? 'Red AWB Gain (managed by camera service)' : 'Red AWB Gain'"
+            :label="
+              serviceManaged('redGain') !== undefined ? 'Red AWB Gain (managed by camera service)' : 'Red AWB Gain'
+            "
             :min="0"
             :max="100"
             :slider-cols="8"
-            :tooltip="serviceManaged('redGain') ?? 'Controls red automatic white balance gain, which affects how the camera captures colors in different conditions'"
+            :tooltip="
+              serviceManaged('redGain') ??
+              'Controls red automatic white balance gain, which affects how the camera captures colors in different conditions'
+            "
             @update:modelValue="
               (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraRedGain: args }, false)
             "
@@ -889,11 +894,16 @@ const setSelectedVideoFormat = (format: VideoFormat) => {
             v-if="useCameraSettingsStore().currentPipelineSettings.cameraBlueGain !== -1"
             v-model="useCameraSettingsStore().currentPipelineSettings.cameraBlueGain"
             :disabled="serviceManaged('blueGain') !== undefined"
-            :label="serviceManaged('blueGain') !== undefined ? 'Blue AWB Gain (managed by camera service)' : 'Blue AWB Gain'"
+            :label="
+              serviceManaged('blueGain') !== undefined ? 'Blue AWB Gain (managed by camera service)' : 'Blue AWB Gain'
+            "
             :min="0"
             :max="100"
             :slider-cols="8"
-            :tooltip="serviceManaged('blueGain') ?? 'Controls blue automatic white balance gain, which affects how the camera captures colors in different conditions'"
+            :tooltip="
+              serviceManaged('blueGain') ??
+              'Controls blue automatic white balance gain, which affects how the camera captures colors in different conditions'
+            "
             @update:modelValue="
               (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraBlueGain: args }, false)
             "
@@ -904,13 +914,9 @@ const setSelectedVideoFormat = (format: VideoFormat) => {
           density="compact"
           class="mb-5"
           :variant="theme.global.current.value.dark ? 'tonal' : 'elevated'"
-          :color="useSettingsStore().general.mrCalWorking ? 'buttonPassive' : 'error'"
-          :icon="useSettingsStore().general.mrCalWorking ? 'mdi-check' : 'mdi-close'"
-          :text="
-            useSettingsStore().general.mrCalWorking
-              ? 'Mrcal was successfully loaded and will be used!'
-              : 'MrCal failed to load, check journalctl logs for details.'
-          "
+          :color="useSettingsStore().general.mrCalWorking ? 'buttonPassive' : solverAlertOk ? 'warning' : 'error'"
+          :icon="useSettingsStore().general.mrCalWorking ? 'mdi-check' : solverAlertOk ? 'mdi-alert' : 'mdi-close'"
+          :text="solverAlertText"
         />
         <div v-if="isCalibrating" class="d-flex justify-center align-center pb-5">
           <v-chip

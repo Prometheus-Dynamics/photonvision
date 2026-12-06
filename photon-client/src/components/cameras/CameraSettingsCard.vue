@@ -120,6 +120,17 @@ watchEffect(() => {
   resetTempSettingsStruct();
 });
 
+// This FOV is only the fallback for video modes without a calibration; a calibrated mode takes its
+// field of view from the calibration (shown in Camera Calibration), whatever this field says.
+const fovTooltip = computed<string>(() => {
+  if (useCameraSettingsStore().currentCameraSettings.fov.managedByVendor) return "This setting is managed by a vendor";
+  const base =
+    "Field of view (in degrees) of the camera measured across the diagonal of the frame, in a video mode which covers the whole sensor area. Only used for video modes without a calibration.";
+  return useCameraSettingsStore().isCurrentVideoFormatCalibrated
+    ? `${base} The current video mode is calibrated, so its field of view comes from the calibration (see Camera Calibration), not from this value.`
+    : base;
+});
+
 const showDeleteCamera = ref(false);
 const deleteThisCamera = async () => {
   await axiosPost("/utils/nukeOneCamera", "delete this camera", {
@@ -146,11 +157,7 @@ const wrappedCameras = computed<SelectItem<string>[]>(() =>
       />
       <pv-number-input
         v-model="tempSettingsStruct.fov"
-        :tooltip="
-          !useCameraSettingsStore().currentCameraSettings.fov.managedByVendor
-            ? 'Field of view (in degrees) of the camera measured across the diagonal of the frame, in a video mode which covers the whole sensor area.'
-            : 'This setting is managed by a vendor'
-        "
+        :tooltip="fovTooltip"
         label="Maximum Diagonal FOV"
         :disabled="useCameraSettingsStore().currentCameraSettings.fov.managedByVendor"
         :label-cols="4"

@@ -1185,7 +1185,7 @@ public class RequestHandler {
                         .findFirst()
                         .orElse(null);
 
-        if (calList == null || calList.observations.size() < observationIdx) {
+        if (calList == null || observationIdx < 0 || observationIdx >= calList.observations.size()) {
             ctx.status(404);
             return;
         }

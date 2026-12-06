@@ -784,3 +784,7 @@ pub fn solve(board: &Board, lens: LensModel, views: &[View]) -> Result<Solve, St
 #[cfg(test)]
 #[path = "calibrate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "calibrate_preview_tests.rs"]
+mod preview_tests;

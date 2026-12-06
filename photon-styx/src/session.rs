@@ -1486,31 +1486,16 @@ impl Session {
             });
             Some(rec)
         } else if processed_due {
-            // Live calibration preview runs synchronously on the ISP1 level (`level_lease`,
-            // 640x400 / 640x360) for THIS exact frame so corners draw onto the exact frame they
-            // were detected on with zero lag behind live video.
+            // Live calibration preview: synchronously, on THIS frame (corners draw onto the frame
+            // they were found on, no lag), and on the full frame (`picture`), the image a snapshot
+            // detects on. The 640x400 ISP level halves every marker, so through the OV9782's wide
+            // lens the preview lost a board from ~0.6 m that a snapshot there still accepts
+            // (`preview_full_frame_finds_the_board_beyond_the_level`): the preview must show exactly
+            // what a snapshot would take. AprilTag detection is off while calibrating, so the
+            // full-frame detection has that budget.
             if let Some(preview_detector) = capture.board_preview.as_mut() {
-                let lw = level_lease.format().resolution.width.get() as i32;
-                let lh = level_lease.format().resolution.height.get() as i32;
-                let (_rec, mut overlay) =
-                    detect_board_with_overlay(preview_detector, level_lease, lw, lh, rotation);
-                if let Some(ov) = overlay.as_mut() {
-                    let (rot_lw, rot_lh) = rotation.size(lw as usize, lh as usize);
-                    if rot_lw != rot_w || rot_lh != rot_h {
-                        let sx = rot_w as f64 / rot_lw.max(1) as f64;
-                        let sy = rot_h as f64 / rot_lh.max(1) as f64;
-                        for c in &mut ov.corners {
-                            c[0] *= sx;
-                            c[1] *= sy;
-                        }
-                        for quad in &mut ov.marker_quads {
-                            for k in 0..4 {
-                                quad[2 * k] *= sx;
-                                quad[2 * k + 1] *= sy;
-                            }
-                        }
-                    }
-                }
+                let (_rec, overlay) =
+                    detect_board_with_overlay(preview_detector, picture, width, height, rotation);
                 frame_board_overlay = overlay;
             }
             None

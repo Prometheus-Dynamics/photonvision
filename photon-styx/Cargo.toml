@@ -16,27 +16,27 @@ name = "photonstyx"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Styx `next` at 1889a3cf: the round 10 set of 2026-12-05 (Lemnos 1ac5bf97, Daedalus 169ee56d),
+# Styx `next` at f515855b: the round 11 set of 2026-12-05 (Lemnos 67152c12, Daedalus 520c49b7),
 # the same Styx the image's camera service is built from.
-styx-control-client = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1889a3cf7c096748454898d9dabb2b707780722c" }
-styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1889a3cf7c096748454898d9dabb2b707780722c", default-features = false }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1889a3cf7c096748454898d9dabb2b707780722c", default-features = false }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1889a3cf7c096748454898d9dabb2b707780722c", default-features = false }
-styx-jpeg = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1889a3cf7c096748454898d9dabb2b707780722c" }
-styx-preview = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1889a3cf7c096748454898d9dabb2b707780722c" }
-styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1889a3cf7c096748454898d9dabb2b707780722c" }
-# Eidos `next` at 2ee55ccd, pinned to the same Styx, Lemnos and Daedalus: one rev of each in Cargo.lock.
-eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2ee55ccd4ac071979a8ed31031600ac6180489db", default-features = false }
-eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2ee55ccd4ac071979a8ed31031600ac6180489db", default-features = false }
-eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2ee55ccd4ac071979a8ed31031600ac6180489db", default-features = false, features = ["std"] }
-eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2ee55ccd4ac071979a8ed31031600ac6180489db" }
+styx-control-client = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219" }
+styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219", default-features = false }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219", default-features = false }
+styx-jpeg = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219" }
+styx-preview = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219" }
+# Eidos `next` at aeeeee40, pinned to the same Styx, Lemnos and Daedalus: one rev of each in Cargo.lock.
+eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "aeeeee4032c37d36849136db8115b1126fde08af", default-features = false }
+eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "aeeeee4032c37d36849136db8115b1126fde08af", default-features = false }
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "aeeeee4032c37d36849136db8115b1126fde08af", default-features = false, features = ["std"] }
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "aeeeee4032c37d36849136db8115b1126fde08af" }
 jni = "0.21"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-eidos-test-fixtures = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2ee55ccd4ac071979a8ed31031600ac6180489db", default-features = false, features = ["std"] }
+eidos-test-fixtures = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "aeeeee4032c37d36849136db8115b1126fde08af", default-features = false, features = ["std"] }
 
 [features]
 # Eidos's NEON / x86 row kernels; tools/build.sh enables both for the board.

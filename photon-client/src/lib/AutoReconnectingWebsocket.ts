@@ -37,17 +37,20 @@ export class AutoReconnectingWebsocket {
   }
 
   /**
-   * Send data over the websocket. This is a no-op if the websocket is not in the OPEN state.
+   * Send data over the websocket. Nothing is sent if the websocket is not in the OPEN state.
    *
    * @param data data to send
+   * @returns whether the data was sent: false when the websocket was not OPEN (it is reconnecting)
    * @see isConnected
    *
    */
-  send(data: unknown) {
+  send(data: unknown): boolean {
     // Only send data if the websocket is open
-    if (this.isConnected()) {
-      this.websocket?.send(encode(data));
+    if (!this.isConnected()) {
+      return false;
     }
+    this.websocket?.send(encode(data));
+    return true;
   }
 
   /**

@@ -367,6 +367,8 @@ export const useCameraSettingsStore = defineStore("cameraSettings", {
      *
      * @param calibrationInitData initialization calibration data.
      * @param cameraUniqueName the unique name of the camera.
+     * @returns whether the request was sent: false when the websocket is down (it is reconnecting). A sent
+     * request is not yet a started calibration: the backend reports calibration mode in its camera settings.
      */
     startPnPCalibration(
       calibrationInitData: {
@@ -380,7 +382,7 @@ export const useCameraSettingsStore = defineStore("cameraSettings", {
         lensModel: CalibrationLensModels;
       },
       cameraUniqueName: string = useStateStore().currentCameraUniqueName
-    ) {
+    ): boolean {
       const stateCalibData = useStateStore().calibrationData;
       const payload = {
         startPnpCalibration: {
@@ -390,7 +392,7 @@ export const useCameraSettingsStore = defineStore("cameraSettings", {
         },
         cameraUniqueName: cameraUniqueName
       };
-      useStateStore().websocket?.send(payload);
+      return useStateStore().websocket?.send(payload) ?? false;
     },
     /**
      * End the 3D calibration process for the provided camera.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, watchEffect } from "vue";
+import { computed, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { useCameraSettingsStore } from "@/stores/settings/CameraSettingsStore";
 
 // The reason the camera's service manages a control (shown in place of its tooltip), if it does.
@@ -540,8 +540,33 @@ const isCalibrating = computed(
   () => useCameraSettingsStore().currentCameraSettings.currentPipelineIndex === WebsocketPipelineType.Calib3d.valueOf()
 );
 
+// The calibration controls show only once the backend reports calibration mode (its camera settings carry
+// currentPipelineIndex Calib3d). Before, the card set that index itself on Start, so a request that never
+// reached the backend (sent while the websocket was reconnecting, after a reboot or restart) showed the
+// calibration controls over a camera still in its pipeline.
+// How long the backend has to report calibration mode after a sent start request.
+const CALIB_START_CONFIRM_MS = 5000;
+const calibStartPending = ref(false);
+let calibStartTimer: ReturnType<typeof setTimeout> | undefined;
+const stopCalibStartWait = () => {
+  calibStartPending.value = false;
+  clearTimeout(calibStartTimer);
+  calibStartTimer = undefined;
+};
+const reportCalibStartMismatch = (why: string) => {
+  console.warn(
+    `[Calibration] Start Calibration asked for calibration mode (pipeline ${WebsocketPipelineType.Calib3d}), but ${why}`
+  );
+  useStateStore().showSnackbarMessage({ color: "error", message: `Calibration did not start: ${why}. Try again.` });
+};
+watch(isCalibrating, (calibrating) => {
+  if (calibrating) stopCalibStartWait();
+});
+onBeforeUnmount(stopCalibStartWait);
+
 const startCalibration = () => {
-  useCameraSettingsStore().startPnPCalibration({
+  if (calibStartPending.value) return;
+  const sent = useCameraSettingsStore().startPnPCalibration({
     squareSizeMeters: length[dimensionUnit.value](squareSize.value).m.value,
     markerSizeMeters: length[dimensionUnit.value](markerSize.value).m.value,
     patternHeight: patternHeight.value,
@@ -551,11 +576,21 @@ const startCalibration = () => {
     tagFamily: tagFamily.value,
     lensModel: lensModel.value
   });
-  // The Start PnP method already handles updating the backend so only a store update is required
-  useCameraSettingsStore().currentCameraSettings.currentPipelineIndex = WebsocketPipelineType.Calib3d;
-  // isCalibrating.value = true;
+  if (!sent) {
+    reportCalibStartMismatch("the connection to the backend is down, so the request was not sent");
+    return;
+  }
   calibCanceled.value = false;
   requestedVideoFormatIndex.value = useStateStore().calibrationData.videoFormatIndex;
+  calibStartPending.value = true;
+  calibStartTimer = setTimeout(() => {
+    if (!calibStartPending.value) return;
+    stopCalibStartWait();
+    reportCalibStartMismatch(
+      `the backend still reports pipeline ${useCameraSettingsStore().currentCameraSettings.currentPipelineIndex} ` +
+        `${CALIB_START_CONFIRM_MS / 1000} s after the request`
+    );
+  }, CALIB_START_CONFIRM_MS);
 };
 const showCalibEndDialog = ref(false);
 const calibCanceled = ref(false);
@@ -968,7 +1003,8 @@ const setSelectedVideoFormat = (format: VideoFormat) => {
               block
               color="buttonActive"
               :variant="theme.global.current.value.dark ? 'outlined' : 'elevated'"
-              :disabled="!settingsValid || tooManyPoints"
+              :disabled="!settingsValid || tooManyPoints || calibStartPending"
+              :loading="calibStartPending"
               @click="isCalibrating ? useCameraSettingsStore().takeCalibrationSnapshot() : startCalibration()"
             >
               <v-icon start class="calib-btn-icon" size="large">

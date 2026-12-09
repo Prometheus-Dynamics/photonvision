@@ -39,7 +39,7 @@ dependencies = [
 [[package]]
 name = "eidos-aruco"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-calibration",
  "eidos-contour",
@@ -55,7 +55,7 @@ dependencies = [
 [[package]]
 name = "eidos-calibration"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-core",
 ]
@@ -63,7 +63,7 @@ dependencies = [
 [[package]]
 name = "eidos-contour"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -74,7 +74,7 @@ dependencies = [
 [[package]]
 name = "eidos-core"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-macros",
  "portable-atomic",
@@ -91,7 +91,7 @@ dependencies = [
 [[package]]
 name = "eidos-detectors"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -105,7 +105,7 @@ dependencies = [
 [[package]]
 name = "eidos-frame"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-core",
  "smallvec",
@@ -117,7 +117,7 @@ dependencies = [
 [[package]]
 name = "eidos-geometry"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -128,12 +128,12 @@ dependencies = [
 [[package]]
 name = "eidos-macros"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 
 [[package]]
 name = "eidos-mask"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -144,7 +144,7 @@ dependencies = [
 [[package]]
 name = "eidos-sampling"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -153,12 +153,12 @@ dependencies = [
 [[package]]
 name = "eidos-scratch"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 
 [[package]]
 name = "eidos-temporal"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-aruco",
  "eidos-core",
@@ -168,7 +168,7 @@ dependencies = [
 [[package]]
 name = "eidos-test-fixtures"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=13bd9366112592e639d4884d8ef0eb3f77137a5a#13bd9366112592e639d4884d8ef0eb3f77137a5a"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -246,12 +246,12 @@ dependencies = [
 [[package]]
 name = "lemnos-abi"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 
 [[package]]
 name = "lemnos-client"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-core",
  "lemnos-wire",
@@ -264,7 +264,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-camera-frames"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-core",
 ]
@@ -272,7 +272,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-camera-isp"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-contract-camera-receiver",
  "lemnos-core",
@@ -281,7 +281,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-camera-receiver"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-core",
 ]
@@ -289,7 +289,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-camera-sensor"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-contract-camera-receiver",
  "lemnos-core",
@@ -298,7 +298,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-isp-pisp"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-core",
 ]
@@ -306,7 +306,7 @@ dependencies = [
 [[package]]
 name = "lemnos-core"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-abi",
  "lemnos-hal",
@@ -316,12 +316,12 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-pisp"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 
 [[package]]
 name = "lemnos-hal"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "embedded-hal",
  "embedded-hal-async",
@@ -330,7 +330,7 @@ dependencies = [
 [[package]]
 name = "lemnos-linux-stream"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-client",
  "lemnos-linux-sys",
@@ -339,7 +339,7 @@ dependencies = [
 [[package]]
 name = "lemnos-linux-sys"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "libc",
  "shm-ring",
@@ -350,7 +350,7 @@ dependencies = [
 [[package]]
 name = "lemnos-macros"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -360,7 +360,7 @@ dependencies = [
 [[package]]
 name = "lemnos-v4l2"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-linux-sys",
  "libc",
@@ -369,7 +369,7 @@ dependencies = [
 [[package]]
 name = "lemnos-wire"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "lemnos-core",
  "shm-ring",
@@ -507,9 +507,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -530,7 +530,7 @@ dependencies = [
 [[package]]
 name = "shm-fdpass"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "libc",
 ]
@@ -538,7 +538,7 @@ dependencies = [
 [[package]]
 name = "shm-ring"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "libc",
  "shm-sample-time",
@@ -547,7 +547,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-buffers"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "libc",
  "shm-ring",
@@ -556,7 +556,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-doorbell"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "libc",
  "shm-ring",
@@ -565,7 +565,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-holds"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "shm-ring",
  "shm-ring-buffers",
@@ -574,7 +574,7 @@ dependencies = [
 [[package]]
 name = "shm-sample-time"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
 dependencies = [
  "libc",
 ]
@@ -594,7 +594,7 @@ checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
 [[package]]
 name = "styx-aaa"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "serde",
  "serde_json",
@@ -605,7 +605,7 @@ dependencies = [
 [[package]]
 name = "styx-codec-api"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "styx-format",
  "styx-frame",
@@ -614,7 +614,7 @@ dependencies = [
 [[package]]
 name = "styx-control-client"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "styx-controls",
  "styx-select",
@@ -624,7 +624,7 @@ dependencies = [
 [[package]]
 name = "styx-controller"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "styx-aaa",
  "styx-controls",
@@ -634,12 +634,12 @@ dependencies = [
 [[package]]
 name = "styx-controls"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 
 [[package]]
 name = "styx-format"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "serde",
 ]
@@ -647,7 +647,7 @@ dependencies = [
 [[package]]
 name = "styx-frame"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "lemnos-linux-sys",
  "styx-format",
@@ -656,7 +656,7 @@ dependencies = [
 [[package]]
 name = "styx-jpeg"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "styx-codec-api",
  "styx-format",
@@ -667,7 +667,7 @@ dependencies = [
 [[package]]
 name = "styx-lemnos"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "lemnos-client",
  "lemnos-contract-camera-frames",
@@ -687,7 +687,7 @@ dependencies = [
 [[package]]
 name = "styx-libcamera"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "styx-controls",
  "styx-format",
@@ -697,7 +697,7 @@ dependencies = [
 [[package]]
 name = "styx-math"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "libm",
 ]
@@ -705,7 +705,7 @@ dependencies = [
 [[package]]
 name = "styx-native"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "lemnos-client",
  "lemnos-contract-camera-receiver",
@@ -717,7 +717,7 @@ dependencies = [
 [[package]]
 name = "styx-native-controls"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "lemnos-contract-camera-sensor",
  "lemnos-core",
@@ -727,7 +727,7 @@ dependencies = [
 [[package]]
 name = "styx-native-run"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "lemnos-client",
  "lemnos-contract-camera-receiver",
@@ -744,7 +744,7 @@ dependencies = [
 [[package]]
 name = "styx-pisp"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "lemnos-client",
  "lemnos-contract-camera-isp",
@@ -762,7 +762,7 @@ dependencies = [
 [[package]]
 name = "styx-preview"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "styx-format",
  "styx-frame",
@@ -774,7 +774,7 @@ dependencies = [
 [[package]]
 name = "styx-select"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "styx-controls",
  "styx-frame",
@@ -788,7 +788,7 @@ dependencies = [
 [[package]]
 name = "styx-service"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "lemnos-client",
  "lemnos-contract-camera-receiver",
@@ -821,7 +821,7 @@ dependencies = [
 [[package]]
 name = "styx-settings"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "serde",
  "styx-aaa",
@@ -831,7 +831,7 @@ dependencies = [
 [[package]]
 name = "styx-simd"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "libc",
  "styx-format",
@@ -841,7 +841,7 @@ dependencies = [
 [[package]]
 name = "styx-socket"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "shm-fdpass",
  "shm-ring",
@@ -855,7 +855,7 @@ dependencies = [
 [[package]]
 name = "styx-soft"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "serde",
  "styx-aaa",
@@ -870,7 +870,7 @@ dependencies = [
 [[package]]
 name = "styx-tuning"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "styx-aaa",
  "toml",
@@ -879,7 +879,7 @@ dependencies = [
 [[package]]
 name = "styx-v4l2"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e5f697e2f8789c2a0dd12459f62d3cf5a9f84337#e5f697e2f8789c2a0dd12459f62d3cf5a9f84337"
 dependencies = [
  "styx-controls",
  "styx-format",
@@ -959,7 +959,6 @@ dependencies = [
  "serde_spanned",
  "toml_datetime",
  "toml_parser",
- "toml_writer",
  "winnow",
 ]
 
@@ -980,12 +979,6 @@ checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
-
-[[package]]
-name = "toml_writer"
-version = "1.2.0+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "unicode-ident"

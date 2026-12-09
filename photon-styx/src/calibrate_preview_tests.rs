@@ -203,3 +203,63 @@ fn preview_full_frame_finds_the_board_beyond_the_level() {
         );
     }
 }
+
+/// What the full-frame preview costs over the 640x400 level (the speed rule's before/after for
+/// 0dfd1526): median and p90 of `detect_preview` on each, with the board at 0.6 m and with no board.
+/// `cargo test --release --lib preview_detection_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "timing, run by hand"]
+fn preview_detection_cost() {
+    use std::time::Instant;
+    let board = BoardConfig {
+        kind: "charuco".into(),
+        squares_x: 8,
+        squares_y: 8,
+        square_m: 0.025,
+        marker_m: 0.018,
+        dictionary: "4x4_1000".into(),
+        legacy: false,
+    }
+    .board()
+    .unwrap();
+    let Board::Charuco(ref cb) = board else {
+        unreachable!()
+    };
+    let shade = charuco_shade(cb);
+    let blank = |_: f64, _: f64| 200u8;
+    let r = rodrigues_to_matrix(RodriguesVector {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    })
+    .m;
+    let t = [-0.075, -0.075, 0.6];
+    let mut detector = BoardDetector::new(board.clone());
+    for (scene, shade) in [
+        ("board at 0.6 m", &shade as &dyn Fn(f64, f64) -> u8),
+        ("no board", &blank),
+    ] {
+        for (name, w, h, scale) in [
+            ("640x400 level (before)", 640, 400, 0.5),
+            ("1280x800 full (after)", 1280, 800, 1.0),
+        ] {
+            let luma = render(&raze(scale), w, h, r, t, shade);
+            let f = frame(&luma, w, h);
+            for _ in 0..5 {
+                let _ = detector.detect_preview(&f).unwrap();
+            }
+            let mut us: Vec<u128> = (0..60)
+                .map(|_| {
+                    let start = Instant::now();
+                    let _ = detector.detect_preview(&f).unwrap();
+                    start.elapsed().as_micros()
+                })
+                .collect();
+            us.sort_unstable();
+            println!(
+                "{scene}, {name}: median {} us, p90 {} us, max {} us",
+                us[30], us[54], us[59]
+            );
+        }
+    }
+}

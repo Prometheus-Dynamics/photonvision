@@ -87,9 +87,14 @@ const interactiveCols = computed(() =>
     <pv-switch
       v-model="useCameraSettingsStore().currentPipelineSettings.cameraAutoExposure"
       :disabled="serviceManaged('autoExposure') !== undefined"
-      :label="serviceManaged('autoExposure') !== undefined ? 'Auto Exposure (managed by camera service)' : 'Auto Exposure'"
+      :label="
+        serviceManaged('autoExposure') !== undefined ? 'Auto Exposure (managed by camera service)' : 'Auto Exposure'
+      "
       :switch-cols="interactiveCols"
-      :tooltip="serviceManaged('autoExposure') ?? 'Enables or Disables camera automatic adjustment for current lighting conditions'"
+      :tooltip="
+        serviceManaged('autoExposure') ??
+        'Enables or Disables camera automatic adjustment for current lighting conditions'
+      "
       @update:modelValue="
         (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraAutoExposure: args }, false)
       "
@@ -135,7 +140,10 @@ const interactiveCols = computed(() =>
       :min="0"
       :max="100"
       :slider-cols="interactiveCols"
-      :tooltip="serviceManaged('redGain') ?? 'Controls red automatic white balance gain, which affects how the camera captures colors in different conditions'"
+      :tooltip="
+        serviceManaged('redGain') ??
+        'Controls red automatic white balance gain, which affects how the camera captures colors in different conditions'
+      "
       @update:modelValue="
         (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraRedGain: args }, false)
       "
@@ -148,7 +156,10 @@ const interactiveCols = computed(() =>
       :min="0"
       :max="100"
       :slider-cols="interactiveCols"
-      :tooltip="serviceManaged('blueGain') ?? 'Controls blue automatic white balance gain, which affects how the camera captures colors in different conditions'"
+      :tooltip="
+        serviceManaged('blueGain') ??
+        'Controls blue automatic white balance gain, which affects how the camera captures colors in different conditions'
+      "
       @update:modelValue="
         (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraBlueGain: args }, false)
       "
@@ -156,9 +167,16 @@ const interactiveCols = computed(() =>
     <pv-switch
       v-model="useCameraSettingsStore().currentPipelineSettings.cameraAutoWhiteBalance"
       :disabled="serviceManaged('autoWhiteBalance') !== undefined"
-      :label="serviceManaged('autoWhiteBalance') !== undefined ? 'Auto White Balance (managed by camera service)' : 'Auto White Balance'"
+      :label="
+        serviceManaged('autoWhiteBalance') !== undefined
+          ? 'Auto White Balance (managed by camera service)'
+          : 'Auto White Balance'
+      "
       :switch-cols="interactiveCols"
-      :tooltip="serviceManaged('autoWhiteBalance') ?? 'Enables or Disables camera automatic adjustment for current lighting conditions'"
+      :tooltip="
+        serviceManaged('autoWhiteBalance') ??
+        'Enables or Disables camera automatic adjustment for current lighting conditions'
+      "
       @update:modelValue="
         (args) => useCameraSettingsStore().changeCurrentPipelineSetting({ cameraAutoWhiteBalance: args }, false)
       "

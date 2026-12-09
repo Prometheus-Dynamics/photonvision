@@ -176,6 +176,54 @@ impl BoardDetector {
     }
 }
 
+/// How often the live preview searches the full frame while the level shows nothing. A board too
+/// far for the level (from ~0.8 m through the OV9782's wide lens) has no marker the level decodes,
+/// so only a full-frame search can find it; one search in this many frames finds it within that many
+/// frames, at 1/this of the full search's cost (~6x the level's, `preview_detection_cost`).
+pub const PREVIEW_FULL_PROBE_EVERY: u32 = 16;
+
+/// Which image the live calibration preview detects on, frame to frame: the 640x400 ISP level
+/// first, and the full frame (what a snapshot detects on) when the level cannot show the board.
+/// - The level finds the board: the level.
+/// - The level finds markers but no board (a board from ~0.6 m, its corners lost on the level):
+///   the full frame, this frame.
+/// - The level finds nothing: the full frame every [`PREVIEW_FULL_PROBE_EVERY`]th frame.
+/// - Once the full frame has found the board it stays on the full frame until it loses it.
+#[derive(Debug, Default)]
+pub struct PreviewPass {
+    on_full: bool,
+    since_probe: u32,
+}
+
+impl PreviewPass {
+    /// The preview's detection for this frame, and whether it came from `full` (else its pixels
+    /// are `level`'s).
+    pub fn detect(
+        &mut self,
+        detector: &mut BoardDetector,
+        level: &FrameLease,
+        full: &FrameLease,
+    ) -> Result<(Option<BoardDetection>, bool), String> {
+        if !self.on_full {
+            let on_level = detector.detect_preview(level)?;
+            let search_full = match &on_level {
+                Some(found) => !found.valid,
+                None => {
+                    self.since_probe += 1;
+                    self.since_probe >= PREVIEW_FULL_PROBE_EVERY
+                }
+            };
+            if !search_full {
+                return Ok((on_level, false));
+            }
+        }
+        self.since_probe = 0;
+        let found = detector.detect_preview(full)?;
+        self.on_full = found.as_ref().is_some_and(|f| f.valid);
+        Ok((found, true))
+    }
+}
+
 impl BoardConfig {
     /// Parse and validate a board description (JSON).
     pub fn parse(json: &str) -> Result<Board, String> {

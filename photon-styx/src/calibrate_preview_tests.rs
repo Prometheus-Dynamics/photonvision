@@ -4,6 +4,7 @@
 //! 640x400 ISP level, which the preview used before and which lost the board from ~0.6 m.
 
 use super::*;
+use crate::calibrate::{PREVIEW_FULL_PROBE_EVERY, PreviewPass};
 use eidos_aruco::{BitGrid, dictionary as aruco_dictionary};
 use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, RodriguesVector,
@@ -204,14 +205,8 @@ fn preview_full_frame_finds_the_board_beyond_the_level() {
     }
 }
 
-/// What the full-frame preview costs over the 640x400 level (the speed rule's before/after for
-/// 0dfd1526): median and p90 of `detect_preview` on each, with the board at 0.6 m and with no board.
-/// `cargo test --release --lib preview_detection_cost -- --ignored --nocapture`
-#[test]
-#[ignore = "timing, run by hand"]
-fn preview_detection_cost() {
-    use std::time::Instant;
-    let board = BoardConfig {
+fn default_board() -> Board {
+    BoardConfig {
         kind: "charuco".into(),
         squares_x: 8,
         squares_y: 8,
@@ -221,44 +216,162 @@ fn preview_detection_cost() {
         legacy: false,
     }
     .board()
-    .unwrap();
+    .unwrap()
+}
+
+/// The board centred on the optical axis at `dist`, turned `tilt_rad` about the vertical axis; the
+/// board origin is its first inner corner.
+fn pose(dist: f64, tilt_rad: f64) -> ([[f64; 3]; 3], [f64; 3]) {
+    let r = rodrigues_to_matrix(RodriguesVector {
+        x: 0.0,
+        y: tilt_rad,
+        z: 0.0,
+    })
+    .m;
+    let c = 0.1 - 0.025;
+    // t = -(R * centre) + (0, 0, dist): the board's centre on the axis.
+    let t = [
+        -(r[0][0] * c + r[0][1] * c),
+        -(r[1][0] * c + r[1][1] * c),
+        dist - (r[2][0] * c + r[2][1] * c),
+    ];
+    (r, t)
+}
+
+/// The scene at both sizes: the 640x400 level and the 1280x800 full frame.
+fn scene(shade: &dyn Fn(f64, f64) -> u8, dist: f64, tilt_rad: f64) -> (FrameLease, FrameLease) {
+    let (r, t) = pose(dist, tilt_rad);
+    let level = render(&raze(0.5), 640, 400, r, t, shade);
+    let full = render(&raze(1.0), 1280, 800, r, t, shade);
+    (frame(&level, 640, 400), frame(&full, 1280, 800))
+}
+
+/// 0dfd1526's far board, through the level-first preview: wherever the full frame finds the board
+/// (what a snapshot takes), the preview finds it within [`PREVIEW_FULL_PROBE_EVERY`] frames and then
+/// on every frame, from the full frame where the level loses it. With no board in view it searches
+/// the full frame only one frame in [`PREVIEW_FULL_PROBE_EVERY`].
+#[test]
+fn preview_level_first_finds_the_far_board() {
+    let board = default_board();
+    let Board::Charuco(ref cb) = board else {
+        unreachable!()
+    };
+    let shade = charuco_shade(cb);
+    let mut detector = BoardDetector::new(board.clone());
+    let frames = PREVIEW_FULL_PROBE_EVERY as usize;
+    let mut far_from_full = 0;
+    for (dist, tilt_deg) in [
+        (0.4, 0.0),
+        (0.6, 0.0),
+        (0.8, 0.0),
+        (1.0, 0.0),
+        (0.6, 35.0),
+        (0.8, 35.0),
+    ] {
+        let (level, full) = scene(&shade, dist, f64::to_radians(tilt_deg));
+        let full_found = detector.detect_preview(&full).unwrap();
+        let full_valid = full_found.as_ref().is_some_and(|d| d.valid);
+        // A fresh preview (as when calibration starts) with the board already there.
+        let mut pass = PreviewPass::default();
+        let runs: Vec<(bool, bool)> = (0..frames * 2)
+            .map(|_| {
+                let (found, from_full) = pass.detect(&mut detector, &level, &full).unwrap();
+                (found.is_some_and(|d| d.valid), from_full)
+            })
+            .collect();
+        let first = runs.iter().position(|&(valid, _)| valid);
+        println!(
+            "{dist} m, {tilt_deg} deg: full frame valid={full_valid} ({} corners); preview first valid at frame {first:?}, from the full frame on {} of {} frames",
+            full_found.as_ref().map_or(0, |d| d.corners.len()),
+            runs.iter().filter(|r| r.1).count(),
+            runs.len()
+        );
+        if full_valid {
+            let first = first.unwrap_or_else(|| {
+                panic!("the preview must find the board the full frame finds ({dist} m, {tilt_deg} deg)")
+            });
+            assert!(
+                first < frames,
+                "found within {frames} frames ({dist} m, {tilt_deg} deg)"
+            );
+            assert!(
+                runs[first..].iter().all(|r| r.0),
+                "then on every frame ({dist} m, {tilt_deg} deg)"
+            );
+            if dist >= 0.6 && runs[first].1 {
+                far_from_full += 1;
+            }
+        }
+    }
+    assert!(
+        far_from_full > 0,
+        "a far board must come from the full frame"
+    );
+    let blank = |_: f64, _: f64| 200u8;
+    let (level, full) = scene(&blank, 0.6, 0.0);
+    let mut pass = PreviewPass::default();
+    let full_searches = (0..frames * 4)
+        .filter(|_| {
+            let (found, from_full) = pass.detect(&mut detector, &level, &full).unwrap();
+            assert!(found.is_none(), "no board: nothing found");
+            from_full
+        })
+        .count();
+    assert_eq!(
+        full_searches, 4,
+        "no board: one full-frame search in {frames} frames"
+    );
+}
+
+/// What each preview costs (the speed rule's before/after), per frame over 64 frames in a row:
+/// the level only (before 0dfd1526), the full frame only (0dfd1526) and level-first (now), with the
+/// board at 0.6 m and 0.8 m and with no board.
+/// `cargo test --release --lib preview_detection_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "timing, run by hand"]
+fn preview_detection_cost() {
+    use std::time::Instant;
+    let board = default_board();
     let Board::Charuco(ref cb) = board else {
         unreachable!()
     };
     let shade = charuco_shade(cb);
     let blank = |_: f64, _: f64| 200u8;
-    let r = rodrigues_to_matrix(RodriguesVector {
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-    })
-    .m;
-    let t = [-0.075, -0.075, 0.6];
     let mut detector = BoardDetector::new(board.clone());
-    for (scene, shade) in [
-        ("board at 0.6 m", &shade as &dyn Fn(f64, f64) -> u8),
-        ("no board", &blank),
+    for (name, shade, dist) in [
+        ("board at 0.6 m", &shade as &dyn Fn(f64, f64) -> u8, 0.6),
+        ("board at 0.8 m", &shade, 0.8),
+        ("no board", &blank, 0.6),
     ] {
-        for (name, w, h, scale) in [
-            ("640x400 level (before)", 640, 400, 0.5),
-            ("1280x800 full (after)", 1280, 800, 1.0),
-        ] {
-            let luma = render(&raze(scale), w, h, r, t, shade);
-            let f = frame(&luma, w, h);
+        let (level, full) = scene(shade, dist, 0.0);
+        for way in ["level only", "full frame only", "level-first"] {
+            let mut pass = PreviewPass::default();
+            let mut run = |d: &mut BoardDetector| match way {
+                "level only" => {
+                    let _ = d.detect_preview(&level).unwrap();
+                }
+                "full frame only" => {
+                    let _ = d.detect_preview(&full).unwrap();
+                }
+                _ => {
+                    let _ = pass.detect(d, &level, &full).unwrap();
+                }
+            };
             for _ in 0..5 {
-                let _ = detector.detect_preview(&f).unwrap();
+                run(&mut detector);
             }
-            let mut us: Vec<u128> = (0..60)
+            let mut us: Vec<u128> = (0..64)
                 .map(|_| {
                     let start = Instant::now();
-                    let _ = detector.detect_preview(&f).unwrap();
+                    run(&mut detector);
                     start.elapsed().as_micros()
                 })
                 .collect();
+            let mean = us.iter().sum::<u128>() / us.len() as u128;
             us.sort_unstable();
             println!(
-                "{scene}, {name}: median {} us, p90 {} us, max {} us",
-                us[30], us[54], us[59]
+                "{name}, {way}: median {} us, mean {mean} us, p90 {} us, max {} us",
+                us[32], us[57], us[63]
             );
         }
     }

@@ -27,7 +27,7 @@ use styx_frame::FrameLease;
 use styx_jpeg::{JpegEncoder, PlanarInput};
 use styx_socket::{Frame, Next, ReadError, Reader, StreamEnd, Torn};
 
-use crate::calibrate::{Board, BoardDetector};
+use crate::calibrate::{Board, BoardDetection, BoardDetector, PreviewPass};
 use crate::config::PipelineConfig;
 use crate::detect::{Detections, Detector, Overlay};
 use crate::geometry::{Rotation, rotate_plane};
@@ -590,9 +590,20 @@ fn detect_board_with_overlay(
     height: i32,
     rotation: Rotation,
 ) -> (BoardRecord, Option<BoardOverlay>) {
-    let (inner_cols, inner_rows) = detector.inner_size();
+    let inner = detector.inner_size();
+    board_record_and_overlay(inner, detector.detect_preview(frame), width, height, rotation)
+}
+
+/// [`detect_board_with_overlay`] for a detection already made, on a `width` x `height` image.
+fn board_record_and_overlay(
+    (inner_cols, inner_rows): (usize, usize),
+    detected: Result<Option<BoardDetection>, String>,
+    width: i32,
+    height: i32,
+    rotation: Rotation,
+) -> (BoardRecord, Option<BoardOverlay>) {
     let (wf, hf) = (f64::from(width), f64::from(height));
-    match detector.detect_preview(frame) {
+    match detected {
         Ok(Some(found)) => {
             let ids: Vec<i32> = found.ids.iter().map(|&id| id as i32).collect();
             let mut corners: Vec<[f64; 2]> = found.corners.iter().map(|c| [c.u, c.v]).collect();
@@ -965,6 +976,8 @@ struct Capture {
     /// Cached calibration-board detector for continuous live preview overlay on the processed
     /// stream (and reused for full-res snapshots when the board matches).
     board_preview: Option<BoardDetector>,
+    /// Which image the live preview detects on, frame to frame (level or full frame).
+    preview_pass: PreviewPass,
     /// The made-by of the last frame (diagnostics: PiSP or soft, per camera).
     made_by: Option<MadeBy>,
     /// The next frame's crop replaces [`Session::crop`] (set when the streams come back after a
@@ -1123,6 +1136,7 @@ impl Session {
                 sequence: 0,
                 board_request: None,
                 board_preview: None,
+                preview_pass: PreviewPass::default(),
                 made_by: None,
                 crop_stale: false,
                 reconfigures: 0,
@@ -1272,7 +1286,10 @@ impl Session {
     pub fn set_board_preview(&self, board: Option<Board>) {
         let mut capture = lock(&self.capture);
         match board {
-            None => capture.board_preview = None,
+            None => {
+                capture.board_preview = None;
+                capture.preview_pass = PreviewPass::default();
+            }
             Some(board) => {
                 if !capture
                     .board_preview
@@ -1280,6 +1297,7 @@ impl Session {
                     .is_some_and(|existing| existing.matches(&board))
                 {
                     capture.board_preview = Some(BoardDetector::new(board));
+                    capture.preview_pass = PreviewPass::default();
                 }
             }
         }
@@ -1487,15 +1505,50 @@ impl Session {
             Some(rec)
         } else if processed_due {
             // Live calibration preview: synchronously, on THIS frame (corners draw onto the frame
-            // they were found on, no lag), and on the full frame (`picture`), the image a snapshot
-            // detects on. The 640x400 ISP level halves every marker, so through the OV9782's wide
-            // lens the preview lost a board from ~0.6 m that a snapshot there still accepts
-            // (`preview_full_frame_finds_the_board_beyond_the_level`): the preview must show exactly
-            // what a snapshot would take. AprilTag detection is off while calibrating, so the
-            // full-frame detection has that budget.
+            // they were found on, no lag). On the 640x400 level first, and on the full frame
+            // (`picture`, what a snapshot detects on) only when the level found markers but no
+            // board, or now and then when it finds nothing (`PreviewPass`): a board from ~0.6 m out,
+            // which the level loses and a snapshot still takes (`preview_level_first_finds_the_far_board`).
+            // With no board in view the level is searched, and the full frame one frame in 16
+            // (`preview_detection_cost`).
             if let Some(preview_detector) = capture.board_preview.as_mut() {
-                let (_rec, overlay) =
-                    detect_board_with_overlay(preview_detector, picture, width, height, rotation);
+                let inner = preview_detector.inner_size();
+                let (detected, from_full) = if level.is_some() {
+                    match capture.preview_pass.detect(preview_detector, level_lease, picture) {
+                        Ok((found, from_full)) => (Ok(found), from_full),
+                        Err(e) => (Err(e), false),
+                    }
+                } else {
+                    (preview_detector.detect_preview(picture), true)
+                };
+                let (dw, dh) = if from_full {
+                    (width, height)
+                } else {
+                    (
+                        level_lease.format().resolution.width.get() as i32,
+                        level_lease.format().resolution.height.get() as i32,
+                    )
+                };
+                let (_rec, mut overlay) = board_record_and_overlay(inner, detected, dw, dh, rotation);
+                // A level detection is in the level's pixels: scaled to the full frame's, where the
+                // overlay draws.
+                if let Some(ov) = overlay.as_mut() {
+                    let (rot_dw, rot_dh) = rotation.size(dw as usize, dh as usize);
+                    if rot_dw != rot_w || rot_dh != rot_h {
+                        let sx = rot_w as f64 / rot_dw.max(1) as f64;
+                        let sy = rot_h as f64 / rot_dh.max(1) as f64;
+                        for c in &mut ov.corners {
+                            c[0] *= sx;
+                            c[1] *= sy;
+                        }
+                        for quad in &mut ov.marker_quads {
+                            for k in 0..4 {
+                                quad[2 * k] *= sx;
+                                quad[2 * k + 1] *= sy;
+                            }
+                        }
+                    }
+                }
                 frame_board_overlay = overlay;
             }
             None
@@ -1997,6 +2050,7 @@ mod tests {
                     .expect("board"),
                 ),
                 board_preview: None,
+                preview_pass: PreviewPass::default(),
                 made_by: None,
                 crop_stale: false,
                 reconfigures: 0,

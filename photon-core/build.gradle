@@ -139,3 +139,86 @@ if (project.hasProperty("styxBackend") && jniPlatform == "linuxarm64") {
     tasks.named("jar") { dependsOn checkPhotonStyx }
     sourceSets.main.resources.srcDir(styxNativeDir)
 }
+
+// Route N, the native adapter (-PnativeAdapter; study/9-native-line.md §0): photon-styx built with
+// its `adapter` feature stands in for OpenCV's Java natives (libopencv_java4130.so) and WPILib's
+// AprilTagJNI (libapriltagjni.so, which becomes an empty library so its real symbols never load).
+// The swap happens in the extracted natives before the plugin hashes them, so
+// ResourceInformation.json describes exactly what the jar carries. PhotonVision's Java is
+// unchanged: it loads the same names. Host builds only for now (step a, the PC replay); the board
+// build follows with step b.
+if (project.hasProperty("nativeAdapter")) {
+    def styxDir = rootProject.file("photon-styx")
+    def cargoTarget = System.getenv("CARGO_TARGET_DIR") ?: "${styxDir}/target"
+    def adapterLib = file("${cargoTarget}/release/libphotonstyx.so")
+    def adapterStubDir = layout.buildDirectory.dir("native-adapter").get().asFile
+    def buildNativeAdapter = tasks.register("buildNativeAdapter", Exec) {
+        workingDir styxDir
+        commandLine "cargo", "build", "--release", "--lib", "--features", "adapter"
+        inputs.dir("${styxDir}/src")
+        inputs.files("${styxDir}/Cargo.toml", "${styxDir}/Cargo.lock", "${styxDir}/build.rs")
+        outputs.file(adapterLib)
+    }
+    // An empty shared library under apriltagjni's name: the loader still finds the file, and
+    // only the adapter exports AprilTagJNI's symbols.
+    def emptyApriltagJni = tasks.register("emptyApriltagJni", Exec) {
+        def out = new File(adapterStubDir, "libapriltagjni.so")
+        outputs.file(out)
+        doFirst { adapterStubDir.mkdirs() }
+        commandLine "cc", "-shared", "-nostdlib", "-o", out, "-x", "c", "/dev/null"
+    }
+    nativeTasks.fixup.configure {
+        dependsOn buildNativeAdapter, emptyApriltagJni
+        inputs.file(adapterLib)
+        doLast {
+            def swapped = 0
+            outputDirectory.get().asFile.eachFileRecurse { f ->
+                if (f.name == "libopencv_java4130.so") {
+                    f.bytes = adapterLib.bytes
+                    swapped++
+                } else if (f.name == "libapriltagjni.so") {
+                    f.bytes = new File(adapterStubDir, "libapriltagjni.so").bytes
+                    swapped++
+                }
+            }
+            if (swapped != 2) {
+                throw new GradleException("-PnativeAdapter: expected libopencv_java4130.so and libapriltagjni.so in the natives, swapped ${swapped}")
+            }
+        }
+    }
+    // The build check (route N rule 2): every adapted native PhotonVision's bytecode can reach is
+    // implemented (photon-styx/src/adapter/natives.table) or listed for a later step (pending.list).
+    def nativeAdapterCheck = tasks.register("nativeAdapterCheck", Exec) {
+        dependsOn "compileJava", ":photon-targeting:compileJava", ":photon-server:compileJava"
+        def libs = configurations.runtimeClasspath.incoming.artifactView { lenient(true) }.files.filter {
+            it.name.startsWith("opencv-java-") || it.name.startsWith("apriltag-java-")
+        }
+        def classDirs = [
+            file("build/classes/java/main"),
+            rootProject.file("photon-targeting/build/classes/java/main"),
+            rootProject.file("photon-server/build/classes/java/main"),
+        ]
+        def adapterDir = "${styxDir}/src/adapter"
+        inputs.files(libs)
+        inputs.files("${adapterDir}/natives.list", "${adapterDir}/natives.table", "${adapterDir}/pending.list")
+        doFirst {
+            commandLine(["python3", "${styxDir}/tools/natives.py", "check", "--classes"] + classDirs*.path +
+                    ["--libs"] + libs.files*.path +
+                    ["--list", "${adapterDir}/natives.list", "--table", "${adapterDir}/natives.table",
+                     "--pending", "${adapterDir}/pending.list"])
+        }
+    }
+    tasks.withType(Test).configureEach { dependsOn nativeAdapterCheck }
+}
+
+// The PC replay of step (a): -PreplayOut=<dir> runs NativeAdapterReplayTest, which writes its
+// results there; -PnativeCacheHome=<dir> keeps the extracted natives off the home disk.
+tasks.withType(Test).configureEach {
+    if (project.hasProperty("replayOut")) {
+        systemProperty "photonvision.replay.out", project.property("replayOut")
+        systemProperty "photonvision.replay.adapter", project.hasProperty("nativeAdapter")
+    }
+    if (project.hasProperty("nativeCacheHome")) {
+        systemProperty "user.home", project.property("nativeCacheHome")
+    }
+}

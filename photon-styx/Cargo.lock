@@ -410,6 +410,8 @@ dependencies = [
  "eidos-calibration",
  "eidos-core",
  "eidos-detectors",
+ "eidos-frame",
+ "eidos-geometry",
  "eidos-test-fixtures",
  "jni",
  "libc",

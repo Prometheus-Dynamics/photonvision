@@ -30,6 +30,8 @@ eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "
 eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a", default-features = false }
 eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a", default-features = false, features = ["std"] }
 eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a" }
+eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a", default-features = false, features = ["std"] }
+eidos-geometry = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a" }
 jni = "0.21"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -39,6 +41,10 @@ serde_json = "1"
 eidos-test-fixtures = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a", default-features = false, features = ["std"] }
 
 [features]
+# Route N's native adapter (src/adapter): this library also exports the JNI natives of OpenCV's
+# Java API and WPILib's AprilTagJNI, over Eidos, so it can stand in for opencv_java4130 and
+# apriltagjni. Off for today's Styx-backend jar, which still loads the real ones.
+adapter = []
 # Eidos's NEON / x86 row kernels; tools/build.sh enables both for the board.
 simd = ["eidos-aruco/simd", "eidos-detectors/simd"]
 neon = ["eidos-aruco/neon", "eidos-detectors/neon"]

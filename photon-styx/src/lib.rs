@@ -4,6 +4,8 @@
 //! Handles are positive `long`s into a process-wide table. Each JNI entry point catches panics
 //! and turns them into Java exceptions (a panic must never unwind into the JVM).
 
+#[cfg(feature = "adapter")]
+pub mod adapter;
 pub mod calibrate;
 pub mod config;
 pub mod detect;
@@ -17,6 +19,8 @@ pub mod session;
 mod e2e_tests;
 #[cfg(test)]
 mod pose_tests;
+#[cfg(test)]
+mod replay_tests;
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};

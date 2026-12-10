@@ -1,0 +1,102 @@
+# Implemented natives: <class> <name> <descriptor> <function in crate::adapter>.
+# build.rs exports each with a typed JNI signature; tools/natives.py check checks them against
+# natives.list and PhotonVision's reach. Every other declared native throws, naming itself.
+
+# --- Mat (the adapter's image object)
+org/opencv/core/CleanableMat n_delete (J)V mat::n_delete
+org/opencv/core/Mat n_Mat ()J mat::n_mat_empty
+org/opencv/core/Mat n_Mat (III)J mat::n_mat_rct
+org/opencv/core/Mat n_Mat (DDI)J mat::n_mat_size_type
+org/opencv/core/Mat n_Mat (IIIDDDD)J mat::n_mat_rct_scalar
+org/opencv/core/Mat n_Mat (DDIDDDD)J mat::n_mat_size_type_scalar
+org/opencv/core/Mat n_Mat (IIILjava/nio/ByteBuffer;)J mat::n_mat_buffer
+org/opencv/core/Mat n_Mat (IIILjava/nio/ByteBuffer;J)J mat::n_mat_buffer_step
+org/opencv/core/Mat n_Mat (JII)J mat::n_mat_rows_of
+org/opencv/core/Mat n_Mat (JIIII)J mat::n_mat_roi_of
+org/opencv/core/Mat n_submat (JIIII)J mat::n_submat
+org/opencv/core/Mat n_submat_rr (JIIII)J mat::n_submat_rr
+org/opencv/core/Mat n_row (JI)J mat::n_row
+org/opencv/core/Mat n_col (JI)J mat::n_col
+org/opencv/core/Mat n_rowRange (JII)J mat::n_row_range
+org/opencv/core/Mat n_colRange (JII)J mat::n_col_range
+org/opencv/core/Mat n_rows (J)I mat::n_rows
+org/opencv/core/Mat n_cols (J)I mat::n_cols
+org/opencv/core/Mat n_type (J)I mat::n_type
+org/opencv/core/Mat n_depth (J)I mat::n_depth
+org/opencv/core/Mat n_channels (J)I mat::n_channels
+org/opencv/core/Mat n_dims (J)I mat::n_dims
+org/opencv/core/Mat n_elemSize (J)J mat::n_elem_size
+org/opencv/core/Mat n_elemSize1 (J)J mat::n_elem_size1
+org/opencv/core/Mat n_empty (J)Z mat::n_empty
+org/opencv/core/Mat n_total (J)J mat::n_total
+org/opencv/core/Mat n_isContinuous (J)Z mat::n_is_continuous
+org/opencv/core/Mat n_isSubmatrix (J)Z mat::n_is_submatrix
+org/opencv/core/Mat n_dataAddr (J)J mat::n_data_addr
+org/opencv/core/Mat n_step1 (J)J mat::n_step1
+org/opencv/core/Mat n_step1 (JI)J mat::n_step1_i
+org/opencv/core/Mat n_size (J)[D mat::n_size
+org/opencv/core/Mat n_size_i (JI)I mat::n_size_i
+org/opencv/core/Mat n_checkVector (JI)I mat::n_check_vector
+org/opencv/core/Mat n_checkVector (JII)I mat::n_check_vector_depth
+org/opencv/core/Mat n_checkVector (JIIZ)I mat::n_check_vector_full
+org/opencv/core/Mat n_create (JIII)V mat::n_create
+org/opencv/core/Mat n_create (JDDI)V mat::n_create_size
+org/opencv/core/Mat n_release (J)V mat::n_release
+org/opencv/core/Mat n_clone (J)J mat::n_clone
+org/opencv/core/Mat n_copyTo (JJ)V mat::n_copy_to
+org/opencv/core/Mat n_copyTo (JJJ)V mat::n_copy_to_masked
+org/opencv/core/Mat n_convertTo (JJI)V mat::n_convert_to
+org/opencv/core/Mat n_convertTo (JJID)V mat::n_convert_to_alpha
+org/opencv/core/Mat n_convertTo (JJIDD)V mat::n_convert_to_ab
+org/opencv/core/Mat n_assignTo (JJ)V mat::n_assign_to
+org/opencv/core/Mat n_assignTo (JJI)V mat::n_assign_to_type
+org/opencv/core/Mat n_setTo (JDDDD)J mat::n_set_to
+org/opencv/core/Mat n_setTo (JDDDDJ)J mat::n_set_to_masked
+org/opencv/core/Mat n_zeros (III)J mat::n_zeros
+org/opencv/core/Mat n_zeros (DDI)J mat::n_zeros_size
+org/opencv/core/Mat n_ones (III)J mat::n_ones
+org/opencv/core/Mat n_ones (DDI)J mat::n_ones_size
+org/opencv/core/Mat n_eye (III)J mat::n_eye
+org/opencv/core/Mat n_eye (DDI)J mat::n_eye_size
+org/opencv/core/Mat n_push_back (JJ)V mat::n_push_back
+org/opencv/core/Mat n_reshape (JII)J mat::n_reshape
+org/opencv/core/Mat n_reshape (JI)J mat::n_reshape_cn
+org/opencv/core/Mat n_t (J)J mat::n_t
+org/opencv/core/Mat nDump (J)Ljava/lang/String; mat::n_dump
+org/opencv/core/Mat nGet (JII)[D mat::n_get
+org/opencv/core/Mat nGetB (JIII[B)I mat::n_get_b
+org/opencv/core/Mat nGetS (JIII[S)I mat::n_get_s
+org/opencv/core/Mat nGetI (JIII[I)I mat::n_get_i
+org/opencv/core/Mat nGetF (JIII[F)I mat::n_get_f
+org/opencv/core/Mat nGetD (JIII[D)I mat::n_get_d
+org/opencv/core/Mat nPutB (JIII[B)I mat::n_put_b
+org/opencv/core/Mat nPutS (JIII[S)I mat::n_put_s
+org/opencv/core/Mat nPutI (JIII[I)I mat::n_put_i
+org/opencv/core/Mat nPutF (JIII[F)I mat::n_put_f
+org/opencv/core/Mat nPutD (JIII[D)I mat::n_put_d
+
+# --- Calib3d
+org/opencv/calib3d/Calib3d undistortImagePoints_0 (JJJJIID)V calib3d::undistort_image_points_criteria
+org/opencv/calib3d/Calib3d undistortImagePoints_1 (JJJJ)V calib3d::undistort_image_points
+org/opencv/calib3d/Calib3d fisheye_undistortPoints_0 (JJJJJJIID)V calib3d::fisheye_undistort_points_criteria
+org/opencv/calib3d/Calib3d fisheye_undistortPoints_1 (JJJJJJ)V calib3d::fisheye_undistort_points
+org/opencv/calib3d/Calib3d solvePnPGeneric_0 (JJJJJJZIJJJ)I calib3d::solve_pnp_generic
+org/opencv/calib3d/Calib3d projectPoints_2 (JJJJJJ)V calib3d::project_points
+org/opencv/calib3d/Calib3d Rodrigues_1 (JJ)V calib3d::rodrigues
+
+# --- Imgproc (point sets)
+org/opencv/imgproc/Imgproc contourArea_0 (JZ)D imgproc::contour_area
+org/opencv/imgproc/Imgproc contourArea_1 (J)D imgproc::contour_area_unoriented
+org/opencv/imgproc/Imgproc boundingRect_0 (J)[D imgproc::bounding_rect
+org/opencv/imgproc/Imgproc minAreaRect_0 (J)[D imgproc::min_area_rect
+
+# --- WPILib AprilTagJNI
+org/wpilib/vision/apriltag/jni/AprilTagJNI createDetector ()J apriltag::create_detector
+org/wpilib/vision/apriltag/jni/AprilTagJNI destroyDetector (J)V apriltag::destroy_detector
+org/wpilib/vision/apriltag/jni/AprilTagJNI setDetectorConfig (JLorg/wpilib/vision/apriltag/AprilTagDetector$Config;)V apriltag::set_detector_config
+org/wpilib/vision/apriltag/jni/AprilTagJNI setDetectorQTP (JLorg/wpilib/vision/apriltag/AprilTagDetector$QuadThresholdParameters;)V apriltag::set_detector_qtp
+org/wpilib/vision/apriltag/jni/AprilTagJNI addFamily (JLjava/lang/String;I)Z apriltag::add_family
+org/wpilib/vision/apriltag/jni/AprilTagJNI removeFamily (JLjava/lang/String;)V apriltag::remove_family
+org/wpilib/vision/apriltag/jni/AprilTagJNI clearFamilies (J)V apriltag::clear_families
+org/wpilib/vision/apriltag/jni/AprilTagJNI detect (JIIIJ)[Lorg/wpilib/vision/apriltag/AprilTagDetection; apriltag::detect
+org/wpilib/vision/apriltag/jni/AprilTagJNI estimatePoseOrthogonalIteration ([D[DDDDDDI)Lorg/wpilib/vision/apriltag/AprilTagPoseEstimate; apriltag::estimate_pose_orthogonal_iteration

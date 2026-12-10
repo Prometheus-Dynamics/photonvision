@@ -631,6 +631,9 @@ public class VisionModule implements AutoCloseable {
         Map<String, Object> subMap = new HashMap<>();
         subMap.put(propertyName, value);
         map.put("mutatePipelineSettings", subMap);
+        // The client applies a mutation only with the camera it belongs to (App.vue), so without
+        // this key the other open UIs never saw a single-setting change (upstream 1e1d2e56).
+        map.put("cameraUniqueName", uniqueName());
 
         DataChangeService.getInstance()
                 .publishEvent(new OutgoingUIEvent<>("mutatePipeline", map, originContext));

@@ -73,9 +73,9 @@ class StyxTargetMathTest {
 
     @Test
     void cornersAreInAprilTagOrder() {
-        // Eidos marker order: top-left, top-right, bottom-right, bottom-left (of an upright tag).
-        double[] eidos = {10, 10, 20, 10, 20, 20, 10, 20};
-        List<TargetCorner> c = StyxTargetMath.photonCorners(eidos);
+        // Printed marker order from the native backend: top-left, top-right, bottom-right, bottom-left (of an upright tag).
+        double[] printed = {10, 10, 20, 10, 20, 20, 10, 20};
+        List<TargetCorner> c = StyxTargetMath.photonCorners(printed);
         // AprilTag order: bottom-left, bottom-right, top-right, top-left.
         assertEquals(new TargetCorner(10, 20), c.get(0));
         assertEquals(new TargetCorner(20, 20), c.get(1));

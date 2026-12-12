@@ -1,10 +1,8 @@
 //! WPILib's `AprilTagJNI` over Eidos's tag detector and pose solver.
 //!
 //! Conversions into apriltag's conventions (9-native-line.md §0.4):
-//! - Corners: apriltag's corner `i` is Eidos's corner `(5 - i) % 4` (Eidos `[1, 0, 3, 2]`), with
-//!   apriltag's pixel-corner origin (+0.5 px). Eidos's marker order for the AprilTag families is a
-//!   half turn from apriltag's: on the 2024 field images (step a's replay) apriltag's corner 0 is
-//!   the tag's bottom-left in the image and Eidos's corner 1 is the same point.
+//! - Corners: the same printed orientation as the Styx result (see tagframe), with
+//!   apriltag's pixel-corner origin (+0.5 px).
 //! - Poses: solved by Eidos on apriltag's corners, laid onto Eidos's object points so that each
 //!   lands on apriltag's object point for it; the pose is then apriltag's, R and t unchanged.
 //! - Homography and centre: apriltag's, from the ideal tag (±1) to the reported corners.
@@ -30,6 +28,8 @@ use jni::JNIEnv;
 use jni::objects::{JDoubleArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jdouble, jint, jlong, jobject};
 use styx_format::{ColorRange, ColorSpace, FourCc, MediaFormat, Resolution};
+
+use crate::tagframe::apriltag_corners;
 
 use super::linalg;
 use super::{Error, Result};
@@ -183,13 +183,11 @@ pub fn detect_grey(d: &mut Detector, pixels: &[u8], width: u32, height: u32, str
         let grid_dict = dictionary(fam.kind);
         for (i, det) in fam.out.validated.kept.items.iter().enumerate() {
             let Some(quad) = fam.out.refined.items.get(i).or_else(|| fam.out.corners.items.get(i)) else { continue };
-            let e: [[f64; 2]; 4] = quad.corners.map(|p| [f64::from(p.x), f64::from(p.y)]);
-            let mut corners = [0.0; 8];
-            for i in 0..4 {
-                let j = EIDOS_OF_APRILTAG[i];
-                corners[2 * i] = e[j][0] + 0.5;
-                corners[2 * i + 1] = e[j][1] + 0.5;
-            }
+            let points = apriltag_corners(quad.corners);
+            let corners: [f64; 8] = std::array::from_fn(|i| {
+                let p = &points[i / 2];
+                f64::from(if i % 2 == 0 { p.x } else { p.y }) + 0.5
+            });
             let at = |i: usize| [corners[2 * i], corners[2 * i + 1]];
             let ideal = [[-1.0, 1.0], [1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]];
             let homography = linalg::homography_4pt(&ideal, &[at(0), at(1), at(2), at(3)]).unwrap_or([0.0; 9]);
@@ -354,9 +352,6 @@ pub fn detect(env: &mut JNIEnv, h: jlong, width: jint, height: jint, stride: jin
     }
     Ok(array.into_raw())
 }
-
-/// apriltag's corner `i` is Eidos's detected corner `EIDOS_OF_APRILTAG[i]` (see the module notes).
-const EIDOS_OF_APRILTAG: [usize; 4] = [1, 0, 3, 2];
 
 /// apriltag's object-space error of `pose` for corners `c` (apriltag order): Σ ‖(I − F)(R p + t)‖²,
 /// F = v vᵀ / vᵀv, v = ((u − cx)/fx, (v − cy)/fy, 1), p the tag corners at ±s/2.

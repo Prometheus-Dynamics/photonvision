@@ -14,6 +14,7 @@ pub mod modes;
 pub mod overlay;
 pub mod pack;
 pub mod session;
+mod tagframe;
 
 #[cfg(test)]
 mod e2e_tests;

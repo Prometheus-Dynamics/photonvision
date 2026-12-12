@@ -107,14 +107,15 @@ public class NativeAdapterReplayTest {
         var detector = new AprilTagDetector();
         detector.addFamily("tag36h11");
 
+        // The frames: the 2024 field images (LifeCam, 1280x720) as grey, then the reference
+        // rendering of tags at known poses (TagTruthRenderer; rendered with the stock natives, since
+        // the AprilTag library draws the tags, and read back from disk by the adapter's run).
+        record Input(String name, int w, int h, byte[] grey) {}
+        var inputs = new ArrayList<Input>();
         List<Path> images;
         try (var list = Files.list(TestUtils.getTestImagesPath(false).resolve("2024"))) {
             images = list.filter(p -> p.toString().endsWith(".jpg")).sorted().toList();
         }
-        var index = new StringBuilder("{\"frames\":[");
-        var lines = new StringBuilder();
-        String forkConfig = null;
-        long seq = 0;
         for (Path image : images) {
             String name = image.getFileName().toString().replace(".jpg", "");
             var rgb = ImageIO.read(image.toFile());
@@ -129,6 +130,40 @@ public class NativeAdapterReplayTest {
                     grey[y * w + x] = (byte) ((r * 4899 + g * 9617 + b * 1868 + (1 << 13)) >> 14);
                 }
             }
+            inputs.add(new Input(name, w, h, grey));
+        }
+        Path truth = out.resolve("truth.jsonl");
+        if (!adapter) {
+            var renderer =
+                    new TagTruthRenderer(coeffs.getIntrinsicsArr(), coeffs.getDistCoeffsArr(), 1280, 720, field);
+            var truthLines = new StringBuilder();
+            for (var scene : TagTruthRenderer.scenes()) {
+                var t = renderer.render(scene);
+                Files.write(frames.resolve(t.name() + ".gray"), t.grey());
+                truthLines.append(TagTruthRenderer.json(t)).append('\n');
+            }
+            Files.writeString(truth, truthLines.toString());
+            try {
+                Files.writeString(out.resolve("reference-36h11.txt"), TagTruthRenderer.fingerprint());
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        for (String line : Files.readAllLines(truth)) {
+            if (line.isBlank()) continue;
+            String name = line.substring(line.indexOf("\"frame\":\"") + 9, line.indexOf("\",\"camera\""));
+            inputs.add(new Input(name, 1280, 720, Files.readAllBytes(frames.resolve(name + ".gray"))));
+        }
+
+        var index = new StringBuilder("{\"frames\":[");
+        var lines = new StringBuilder();
+        String forkConfig = null;
+        long seq = 0;
+        for (Input input : inputs) {
+            String name = input.name();
+            int w = input.w();
+            int h = input.h();
+            byte[] grey = input.grey();
             Files.write(frames.resolve(name + ".gray"), grey);
             if (seq > 0) index.append(',');
             index.append(String.format("{\"name\":\"%s\",\"width\":%d,\"height\":%d}", name, w, h));
@@ -226,7 +261,7 @@ public class NativeAdapterReplayTest {
      * The fork's results (photon-styx's replay_fork_reference) as the fork's own Java publishes them:
      * corners via StyxTargetMath.photonCorners, poses via opticalPoseToPhoton and fieldPose.
      */
-    private static String forkAsPhoton(Path fork) throws IOException {
+    static String forkAsPhoton(Path fork) throws IOException {
         var byFrame = new java.util.LinkedHashMap<String, List<String>>();
         var multi = new java.util.HashMap<String, String>();
         for (String line : Files.readAllLines(fork)) {

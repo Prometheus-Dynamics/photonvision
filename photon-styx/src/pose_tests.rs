@@ -144,11 +144,10 @@ fn multi_tag_pose_recovers_the_camera_in_the_field_frame() {
 
 #[test]
 fn tag_frame_matches_the_wpilib_convention() {
-    // A tag facing the origin from the field's +x, with its own +y pointing to the viewer's right
-    // (the camera's image right): an Eidos corner at image right maps to WPILib +y.
+    // Printed top right is AprilTag corner 2. Test that the field transform
+    // maps its corresponding detector corner to the same physical point.
     let eidos = eidos_reference_from_tag(facing_back_tag(5.0, 0.0, 1.0));
-    // Eidos corner 1 (top-right of the marker, x = +h, y = -h, z = 0) in the field.
-    let corner = square_object_corners(1.0)[1];
+    let corner = crate::tagframe::apriltag_corners(square_object_corners(1.0))[2];
     let field = eidos_calibration::transform_point(&eidos, corner);
     assert_close(field.x, 5.0, 1e-9, "the marker plane is at the tag x");
     assert_close(field.y, -0.5, 1e-9, "image-right corner is field -y");

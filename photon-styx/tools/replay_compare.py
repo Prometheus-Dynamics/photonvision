@@ -5,14 +5,16 @@ and against stock OpenCV + apriltag (for the record).
 All three are PhotonVision's own published values: stock and adapter from the stock AprilTag
 pipeline's TrackedTargets and multi-tag result, the fork through the fork's own StyxTargetMath.
 
-Today's fork publishes every tag a half turn about its normal from stock PhotonVision (its corner
-mapping takes Eidos's marker order as apriltag's reversed; it is apriltag's rotated by two). The
-comparison against the fork undoes that first: corners shifted two places, pose turned 180 degrees
-about the tag's normal (PhotonVision's target x). The fork's multi-tag pose is solved on the turned
-corners and cannot be undone afterwards, so multi-tag is gated against stock.
+Truth: the replay also runs the reference rendering (TagTruthRenderer in photon-core's tests: tags
+as the AprilTag library draws them, at their 2024 field poses, through the LifeCam calibration) and
+checks stock PhotonVision, the adapter and the fork against the known poses. Stock meeting the
+truth is what shows the rendering's orientation is the AprilTag library's.
 
 Gate:
-  - adapter vs fork (half turn undone): the same tag ids on every frame; corners within 0.01 px
+  - truth frames: stock, adapter and fork each find every rendered tag, corners within 0.5 px of
+    the truth (apriltag's +0.5 px origin removed for stock and adapter), best pose within 2 cm + 1 %
+    of range and 2 degrees, multi-tag field pose within 3 cm and 1 degree;
+  - adapter vs fork: the same tag ids on every frame; corners within 0.01 px
     after the fork's -0.5 px origin; best pose within 1 cm + 0.5 % of range and 0.5 degrees;
   - multi-tag: present on the same frames as stock where the tags are the same; the adapter's field
     pose against OpenCV's own SQPNP (cv2, a PC-only oracle) on the adapter's corners and the object
@@ -59,18 +61,6 @@ def angle_deg(qa, qb):
     return math.degrees(2 * math.acos(min(1.0, abs(d[0]) / n)))
 
 
-def half_turn(rec):
-    """The fork's record with its half turn undone (see the module notes)."""
-    out = dict(rec, targets=[])
-    for t in rec["targets"]:
-        c = t["corners"]
-        b = t["best"]
-        q = qmul(b[3:], (0.0, 1.0, 0.0, 0.0))
-        out["targets"].append(dict(t, corners=c[4:] + c[:4], best=b[:3] + list(q)))
-    out["multi"] = None
-    return out
-
-
 def pose_diff(a, b):
     dt = math.dist(a[:3], b[:3])
     return dt, angle_deg(a[3:], b[3:]), math.sqrt(sum(c * c for c in b[:3]))
@@ -115,6 +105,50 @@ def compare(a, b, shift):
             multi_ang.append(ang)
     return dict(ids_differ=ids_differ, corner=corner, dt=dt, dang=dang, rel=rel, amb=amb,
                 multi_dt=multi_dt, multi_ang=multi_ang, multi_missing=multi_missing)
+
+
+TRUTH_CORNER_PX = 0.5
+TRUTH_POSE_M = 0.02
+TRUTH_POSE_REL = 0.01
+TRUTH_POSE_DEG = 2.0
+TRUTH_MULTI_M = 0.03
+TRUTH_MULTI_DEG = 1.0
+
+
+def against_truth(out, sources):
+    """Rows (source, frame, tag, corner px, pose m, pose deg) and the failures, for every truth frame.
+    sources: {name: (records, corner shift to OpenCV's pixel-centre convention)}."""
+    path = f"{out}/truth.jsonl"
+    if not os.path.exists(path):
+        return None, ["no truth.jsonl"]
+    truth = load(path)
+    rows, failures = [], []
+    for name, (recs, shift) in sources.items():
+        for frame, t in sorted(truth.items()):
+            got = {x["id"]: x for x in recs.get(frame, {}).get("targets", [])}
+            for tag in t["tags"]:
+                g = got.get(tag["id"])
+                if g is None:
+                    failures.append(f"{name} misses tag {tag['id']} on {frame}")
+                    continue
+                c = [v + shift for v in g["corners"]]
+                corner = max(math.dist(c[2 * k:2 * k + 2], tag["corners"][2 * k:2 * k + 2]) for k in range(4))
+                dt, ang, rng = pose_diff(tag["cameraToTarget"], g["best"])
+                rows.append((name, frame, tag["id"], corner, dt, ang))
+                if corner > TRUTH_CORNER_PX:
+                    failures.append(f"{name} {frame} tag {tag['id']} corners {corner:.2f} px off")
+                if dt > TRUTH_POSE_M + TRUTH_POSE_REL * rng or ang > TRUTH_POSE_DEG:
+                    failures.append(f"{name} {frame} tag {tag['id']} pose {dt:.3f} m / {ang:.1f} deg off")
+            m = recs.get(frame, {}).get("multi")
+            if len(t["tags"]) > 1:
+                if not m:
+                    failures.append(f"{name} {frame}: no multi-tag pose")
+                    continue
+                dt, ang, _ = pose_diff(t["camera"], m["pose"])
+                rows.append((name, frame, "multi", float("nan"), dt, ang))
+                if dt > TRUTH_MULTI_M or ang > TRUTH_MULTI_DEG:
+                    failures.append(f"{name} {frame} multi-tag {dt:.3f} m / {ang:.2f} deg off")
+    return rows, failures
 
 
 def cv2_multi(out, adapter):
@@ -216,18 +250,14 @@ def main(out):
     stock = load(f"{out}/stock.jsonl")
     for frame in adapter:
         fork.setdefault(frame, {"frame": frame, "targets": [], "multi": None})
-    raw_fork = compare(adapter, fork, 0.5)
-    fork = {k: half_turn(v) for k, v in fork.items()}
+
     n_targets = sum(len(r["targets"]) for r in adapter.values())
     n_multi = sum(1 for r in adapter.values() if r.get("multi"))
     report = [f"# Step (a) replay: {len(adapter)} frames, {n_targets} tags, {n_multi} multi-tag results (adapter)", ""]
     vs_fork = compare(adapter, fork, 0.5)
     # Ambiguity is on different scales by design (WPILib's error ratio vs Eidos's reprojection ratio).
     vs_fork["amb"] = []
-    report.append(table("Adapter against today's fork, its half turn undone (gate: per tag)", vs_fork))
-    report.append("")
-    report.append("Without undoing the half turn, adapter vs fork: best pose rotation median %.2f deg, corner offset "
-                  "median %.1f px." % (pct(raw_fork["dang"], 50), pct(raw_fork["corner"], 50)))
+    report.append(table("Adapter against the fork (gate: per tag)", vs_fork))
     report.append("")
     vs_stock = compare(stock, adapter, 0.0)
     report.append(table("Adapter against stock OpenCV + apriltag (gate: multi-tag; the rest for the record)", vs_stock))
@@ -243,6 +273,19 @@ def main(out):
         report.append(f"Decision margin, stock vs adapter, {len(margins)} detections: median |diff| "
                       f"{pct(diffs, 50):.2f}, P95 {pct(diffs, 95):.2f}; stock median {pct([s for s, _ in margins], 50):.1f}, "
                       f"adapter median {pct([a for _, a in margins], 50):.1f}.")
+    rows, truth_failures = against_truth(out, {"stock": (stock, -0.5), "adapter": (adapter, -0.5), "fork": (fork, 0.0)})
+    report.append("")
+    report.append("### Against the truth (reference rendering)")
+    report.append("")
+    if rows is not None:
+        report.append("| Source | Frame | Tag | Corners (px) | Pose (m) | Pose (deg) |")
+        report.append("|---|---|---|---|---|---|")
+        for r in rows:
+            report.append("| %s | %s | %s | %.3f | %.4f | %.3f |" % r)
+    stock_truth = [f for f in truth_failures if f.startswith("stock")]
+    if stock_truth:
+        report.append("")
+        report.append("Stock PhotonVision does not meet the truth: the rendering, not the code under test, is wrong.")
     oracle = cv2_multi(out, adapter)
     if oracle is None:
         report.append("")
@@ -255,7 +298,7 @@ def main(out):
         report.append("|---|---|---|---|---|")
         for frame in sorted(oracle):
             report.append("| %s | %.6f | %.4f | %.4f | %.4f |" % (frame, *oracle[frame]))
-    failures = []
+    failures = list(truth_failures)
     if oracle is None:
         failures.append("multi-tag oracle (cv2) did not run")
     else:

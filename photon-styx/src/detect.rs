@@ -18,6 +18,7 @@ use eidos_detectors::catalog::TrackedDetectorParams;
 use crate::config::{CalibrationConfig, PipelineConfig};
 use crate::geometry::{Rotation, eidos_reference_from_tag, pose_array, se3_from_wpilib, wpilib_camera_from_optical};
 use crate::pack::{MultiRecord, TargetRecord};
+use crate::tagframe::{camera_from_apriltag_tag, printed_marker_corners_flat};
 
 /// What one frame produced.
 #[derive(Default)]
@@ -191,8 +192,8 @@ impl Detector {
                                 top = box_top(&solution.best.camera_from_object, side, calibration);
                             }
                             (
-                                pose_array(&solution.best.camera_from_object),
-                                solution.alternative.map(|a| pose_array(&a.camera_from_object)),
+                                pose_array(&camera_from_apriltag_tag(&solution.best.camera_from_object)),
+                                solution.alternative.map(|a| pose_array(&camera_from_apriltag_tag(&a.camera_from_object))),
                                 solution.ambiguity,
                                 solution.best.rms_px,
                                 solution.alternative.map_or(0.0, |a| a.rms_px),
@@ -221,7 +222,9 @@ impl Detector {
                 id: det.id as i32,
                 hamming: i32::from(det.hamming_distance),
                 used_in_multi: false,
-                corners: flat,
+                // Only the published record uses printed corners. The box and
+                // multi-tag solver still use the detector's raw marker order.
+                corners: printed_marker_corners_flat(flat),
                 best,
                 alt,
                 ambiguity,

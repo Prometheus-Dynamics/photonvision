@@ -9,7 +9,7 @@
 //! - multi-tag: `i32 valid`, `i32 inlierTags`, `f64 rmsPx`, `f64 ambiguity`, `f64[7] pose`
 //!   (WPILib camera pose in the field frame: x, y, z, qw, qx, qy, qz);
 //! - `targetCount` records of `i32 id`, `i32 hamming`, `i32 usedInMulti`, `i32 hasAlt`,
-//!   `f64[8] corners` (refined, image pixels, marker order), `f64[7] bestPose`,
+//!   `f64[8] corners` (refined, image pixels, printed marker order), `f64[7] bestPose`,
 //!   `f64[7] altPose` (both optical camera-from-tag: x, y, z, qw, qx, qy, qz),
 //!   `f64 ambiguity`, `f64 rmsBestPx`, `f64 rmsAltPx`,
 //!   `f64[2] center` (the tag centre undistorted into the pinhole intrinsics; NaN if unknown);

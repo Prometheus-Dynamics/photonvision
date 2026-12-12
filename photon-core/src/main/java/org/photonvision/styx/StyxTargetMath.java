@@ -43,10 +43,10 @@ public final class StyxTargetMath {
     public record Intrinsics(double fx, double fy, double cx, double cy, double imageArea) {}
 
     /**
-     * An Eidos camera-from-tag pose {@code [x,y,z,qw,qx,qy,qz]} as PhotonVision's camera-to-target.
+     * A Styx camera-from-tag pose {@code [x,y,z,qw,qx,qy,qz]} as PhotonVision's camera-to-target.
      *
-     * <p>Eidos's camera frame is optical (EDN) and its tag frame is the AprilTag library's (x right,
-     * y down, z into the tag), so the pose is what WPILib's AprilTagPoseEstimator returns for the
+     * <p>The native backend expresses the optical camera pose in the printed AprilTag frame
+     * (x right, y down, z into the tag), as WPILib's AprilTagPoseEstimator does for the
      * same corners. It goes through the same two steps as PhotonVision's AprilTag pipeline ({@code
      * TrackedTarget}, then {@code AprilTagPipeline}): the tag's z is turned to point out of the tag,
      * then EDN becomes NWU.
@@ -62,16 +62,13 @@ public final class StyxTargetMath {
     }
 
     /**
-     * Eidos reports corners in marker order (top-left, top-right, bottom-right, bottom-left in the
-     * tag's own frame); PhotonVision's fiducial corners are the AprilTag library's order
-     * (bottom-left, bottom-right, top-right, top-left: counter-clockwise from bottom-left). Index
-     * {@code i} of PhotonVision's list is Eidos corner {@code 3 - i}.
+     * Styx publishes printed marker order, starting at top left. Reverse it for PhotonVision's
+     * AprilTag order, counter-clockwise from bottom left.
      */
-    public static List<TargetCorner> photonCorners(double[] eidosCorners) {
+    public static List<TargetCorner> photonCorners(double[] markerCorners) {
         List<TargetCorner> corners = new ArrayList<>(4);
-        for (int i = 0; i < 4; i++) {
-            int e = 3 - i;
-            corners.add(new TargetCorner(eidosCorners[2 * e], eidosCorners[2 * e + 1]));
+        for (int i = 3; i >= 0; i--) {
+            corners.add(new TargetCorner(markerCorners[2 * i], markerCorners[2 * i + 1]));
         }
         return corners;
     }

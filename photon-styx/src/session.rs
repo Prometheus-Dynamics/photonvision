@@ -4,8 +4,8 @@
 //! sequence, carry the same metadata and the same made-by. The control socket sets controls and
 //! lists cameras. PV never opens a camera itself.
 //!
-//! Each frame's metadata arrives as the socket frame's user bytes: all four hop stamps, the
-//! controls in force, and the made-by byte.
+//! Socket metadata carries the exposure and four diagnostic stamps, the
+//! controls in force and the made-by byte. The Java record keeps four stage slots.
 //!
 //! The vision thread only detects: both streams are encoded on threads of their own, at most
 //! [`STREAM_FPS`] frames a second, only while someone watches, and from the newest frame only (a
@@ -218,8 +218,8 @@ struct RawScratch {
 }
 
 enum ExtractedPlanes {
-    I420 { w: usize, h: usize, cw: usize, ch: usize },
-    Gray { w: usize, h: usize },
+    I420 { w: usize, h: usize, cw: usize, ch: usize, format: styx_format::MediaFormat },
+    Gray { w: usize, h: usize, format: styx_format::MediaFormat },
 }
 
 /// Extracts Y (and U/V for NV12/I420) from `frame`, downscaling integer-step to at most
@@ -273,7 +273,7 @@ fn extract_raw_planes(frame: &FrameLease<()>, max_width: usize, scratch: &mut Ra
                     scratch.src_v.push(uv_row[off + 1]);
                 }
             }
-            Some(ExtractedPlanes::I420 { w: sw, h: sh, cw, ch })
+            Some(ExtractedPlanes::I420 { w: sw, h: sh, cw, ch, format })
         }
         FourCc::I420 | FourCc::YU12 => {
             let y_plane = read.plane(0)?;
@@ -317,7 +317,7 @@ fn extract_raw_planes(frame: &FrameLease<()>, max_width: usize, scratch: &mut Ra
                     }
                 }
             }
-            Some(ExtractedPlanes::I420 { w: sw, h: sh, cw, ch })
+            Some(ExtractedPlanes::I420 { w: sw, h: sh, cw, ch, format })
         }
         _ => {
             let y_plane = read.plane(0)?;
@@ -339,7 +339,7 @@ fn extract_raw_planes(frame: &FrameLease<()>, max_width: usize, scratch: &mut Ra
                     }
                 }
             }
-            Some(ExtractedPlanes::Gray { w: sw, h: sh })
+            Some(ExtractedPlanes::Gray { w: sw, h: sh, format })
         }
     }
 }
@@ -352,7 +352,8 @@ fn encode_extracted_raw(
     jpeg: &mut Vec<u8>,
 ) -> Result<(), String> {
     match planes {
-        ExtractedPlanes::I420 { w, h, cw, ch } => {
+        ExtractedPlanes::I420 { w, h, cw, ch, format } => {
+            encoder.set_source(format.color, format.range);
             let (rw, rh) = rotate_plane(&scratch.src_y, w, h, rotation, &mut scratch.rot_y);
             let (rcw, _) = rotate_plane(&scratch.src_u, cw, ch, rotation, &mut scratch.rot_u);
             let _ = rotate_plane(&scratch.src_v, cw, ch, rotation, &mut scratch.rot_v);
@@ -367,7 +368,8 @@ fn encode_extracted_raw(
             };
             encoder.encode(&input, jpeg).map_err(|e| format!("{e:?}"))
         }
-        ExtractedPlanes::Gray { w, h } => {
+        ExtractedPlanes::Gray { w, h, format } => {
+            encoder.set_source(format.color, format.range);
             let (rw, rh) = rotate_plane(&scratch.src_y, w, h, rotation, &mut scratch.rot_y);
             let input = PlanarInput::Gray {
                 y: &scratch.rot_y,
@@ -664,7 +666,8 @@ fn encode_full_snapshot_jpeg(frame: &FrameLease<()>, rotation: Rotation) -> Opti
 }
 
 /// The luma plane of `frame` packed into `out`, every row and column: no decimation, the level
-/// is already the size the processed stream shows. Returns the size.
+/// is already the size the processed stream shows. Expand limited luma before
+/// drawing so the overlay colours stay in the canvas's full-range JFIF space.
 fn copy_luma(frame: &FrameLease<()>, out: &mut Vec<u8>) -> Option<(usize, usize)> {
     let width = frame.format().resolution.width.get() as usize;
     let height = frame.format().resolution.height.get() as usize;
@@ -677,12 +680,19 @@ fn copy_luma(frame: &FrameLease<()>, out: &mut Vec<u8>) -> Option<(usize, usize)
         let row = plane.offset + y * plane.stride;
         out.extend_from_slice(data.get(row..row + width)?);
     }
+    if frame.format().range == styx_format::ColorRange::Limited {
+        for y in out {
+            let level = u32::from(y.saturating_sub(16));
+            *y = ((level * 298 + 128) >> 8).min(255) as u8;
+        }
+    }
     Some((width, height))
 }
 
 /// The four stage hops the packed result carries before detection: the sensor, the dequeue, the
 /// ISP's finish and the queue, each CLOCK_MONOTONIC ns, or `None` where the frame did not get
-/// one. The service's socket frames carry all four (`FrameMetadata::hops`).
+/// one. Keep the four diagnostic stages in the Java wire layout. Styx's
+/// exposure stamp is already reflected in the separate capture time.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct HopStamps {
     pub sensor: Option<u64>,
@@ -718,17 +728,11 @@ pub fn hop_stages(hops: HopStamps, boot_offset: i64) -> [i64; 4] {
     [boot(hops.sensor), boot(hops.dequeued), boot(hops.isp_done), boot(hops.queued)]
 }
 
-/// When the scene was imaged, CLOCK_MONOTONIC ns: the middle of the frame's exposure.
-///
-/// `sensor_timestamp_ns` is the receiver's start of frame, right after the exposure ends (the
-/// same convention as dev's `FrameMeta::exposure_midpoint`, which subtracts half the exposure from
-/// the timestamp). The midpoint is therefore `sensor_timestamp_ns - exposure_us * 1000 / 2`. With no
-/// exposure reported, the sensor timestamp is used.
-pub fn exposure_midpoint_ns(sensor_timestamp_ns: u64, exposure_us: u32) -> u64 {
-    if exposure_us == 0 {
-        return sensor_timestamp_ns;
-    }
-    sensor_timestamp_ns.saturating_sub(u64::from(exposure_us) * 1000 / 2)
+/// Styx sets the frame time to the exposure middle when known and otherwise
+/// passes through the backend timestamp. Hop::Sensor stays the receiver stamp.
+/// Convert from CLOCK_MONOTONIC to CLOCK_BOOTTIME exactly once.
+fn capture_time_ns(meta: &FrameMetadata, boot_offset: i64) -> i64 {
+    meta.sensor_timestamp_ns as i64 + boot_offset
 }
 
 /// The service's crop of the sensor's pixel array, as `[x, y, width, height]`, when the frame has one.
@@ -1449,7 +1453,7 @@ impl Session {
         }
 
         let taken = monotonic_ns();
-        // Hops and the exposure midpoint are CLOCK_MONOTONIC; the result is on CLOCK_BOOTTIME
+        // Hops and frame time are CLOCK_MONOTONIC. The result is on CLOCK_BOOTTIME
         // (PhotonVision's latency).
         let boot_offset = boottime_ns() as i64 - monotonic_ns() as i64;
         let boot = |mono: Option<u64>| mono.map_or(0, |ns| ns as i64 + boot_offset);
@@ -1458,8 +1462,7 @@ impl Session {
         let made = MadeBy::of(frame.user());
         let picture = frame.lease();
         let (width, height) = (picture.format().resolution.width.get() as i32, picture.format().resolution.height.get() as i32);
-        // When the scene was imaged: the middle of the frame's exposure (see `exposure_midpoint_ns`).
-        let capture_nanos = (exposure_midpoint_ns(meta.sensor_timestamp_ns, meta.exposure_us) as i64) + boot_offset;
+        let capture_nanos = capture_time_ns(&meta, boot_offset);
         let hops = frame_hops(&meta);
 
         let level_lease = level.as_ref().map_or(picture, |l| l.lease());
@@ -1691,13 +1694,25 @@ mod tests {
     }
 
     #[test]
-    fn exposure_midpoint_is_half_an_exposure_before_the_sensor_timestamp() {
-        // 4 ms exposure ending at 10 ms: the frame was imaged from 6 ms to 10 ms, midpoint 8 ms.
-        assert_eq!(exposure_midpoint_ns(10_000_000, 4_000), 8_000_000);
-        // No exposure reported: the sensor timestamp.
-        assert_eq!(exposure_midpoint_ns(10_000_000, 0), 10_000_000);
-        // A short start never underflows.
-        assert_eq!(exposure_midpoint_ns(1_000, 10_000), 0);
+    fn capture_uses_the_styx_frame_time_and_keeps_the_receiver_stage() {
+        // A global shutter, a rolling shutter and a backend without exposure timing.
+        for middle in [Some(8_000_000), Some(10_500_000), None] {
+            let stamp = middle.unwrap_or(10_000_000);
+            let mut meta = FrameMetadata {
+                sensor_timestamp_ns: stamp,
+                exposure_us: 4_000,
+                ..FrameMetadata::default()
+            };
+            if let Some(ns) = middle {
+                meta.hops.set(Hop::Exposure, ns);
+            }
+            meta.hops.set(Hop::Sensor, 10_000_000);
+            let mut wire = [0; styx_controls::WIRE_BYTES];
+            assert_eq!(meta.to_bytes(&mut wire), wire.len());
+            let read = FrameMetadata::from_bytes(&wire).unwrap();
+            assert_eq!(capture_time_ns(&read, 42), stamp as i64 + 42);
+            assert_eq!(hop_stages(frame_hops(&read), 42), [10_000_042, 0, 0, 0]);
+        }
     }
 
     #[test]
@@ -1917,7 +1932,7 @@ mod tests {
         producer.accept(stream, Limits::default()).expect("producer accept");
         let mut reader = connecting.join().expect("reader join");
 
-        let mut user = [0u8; 512];
+        let mut user = [0u8; styx_controls::WIRE_BYTES];
         let ulen = FrameMetadata::default().to_bytes(&mut user);
         MadeBy::Pisp.mark(&mut user[..ulen]);
 
@@ -1971,7 +1986,7 @@ mod tests {
             max_hold: Some(Duration::from_millis(10)),
         };
 
-        let mut user = [0u8; 512];
+        let mut user = [0u8; styx_controls::WIRE_BYTES];
         let ulen = FrameMetadata::default().to_bytes(&mut user);
         MadeBy::Pisp.mark(&mut user[..ulen]);
 
@@ -2135,6 +2150,48 @@ mod tests {
         let _ = tx_ctrl.send("done");
         server.join().expect("server thread");
         let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
+    fn nv12_snapshot_and_processed_luma_follow_the_frame_range() {
+        use styx_format::{ColorRange, ColorSpace, FourCc, MediaFormat, Resolution};
+        use styx_frame::{BufferSize, FrameEntry, FramePool, packed_layouts};
+
+        let layouts = packed_layouts(FourCc::NV12, 16, 16, None, None).unwrap();
+        let pool: FramePool<()> = FramePool::host(1, BufferSize::new(layouts.span().unwrap(), 0)).unwrap();
+        let y: Vec<u8> = [16, 64, 128, 235].into_iter().cycle().take(256).collect();
+        let mut encoder = JpegEncoder::new(SNAPSHOT_QUALITY);
+        let mut scratch = RawScratch::default();
+        let mut actual = Vec::new();
+        let mut previous: Option<Vec<u8>> = None;
+        for (color, range, levels) in [
+            (ColorSpace::Bt709, ColorRange::Limited, [0u8, 56, 130, 255]),
+            (ColorSpace::Bt709, ColorRange::Full, [16, 64, 128, 235]),
+            (ColorSpace::Bt601, ColorRange::Full, [16, 64, 128, 235]),
+        ] {
+            let format = MediaFormat::new(FourCc::NV12, Resolution::new(16, 16).unwrap(), color, range);
+            let mut lease = pool.acquire(FrameEntry::new(1, 0, format, layouts)).unwrap();
+            {
+                let mut write = lease.write().unwrap();
+                write.plane(0).unwrap().data.copy_from_slice(&y);
+                write.plane(1).unwrap().data.copy_from_slice(&[160, 96].repeat(64));
+            }
+            let mut luma = Vec::new();
+            assert_eq!(copy_luma(&lease, &mut luma), Some((16, 16)));
+            assert_eq!(luma, levels.repeat(64));
+            let planes = extract_raw_planes(&lease, usize::MAX, &mut scratch).unwrap();
+            encode_extracted_raw(&mut encoder, planes, Rotation::Deg0, &mut scratch, &mut actual).unwrap();
+
+            let mut reference = JpegEncoder::new(SNAPSHOT_QUALITY);
+            reference.set_source(color, range);
+            let mut expected = Vec::new();
+            reference.encode(&PlanarInput::I420 {
+                y: &y, u: &[160; 64], v: &[96; 64], width: 16, height: 16, y_stride: 16, c_stride: 8,
+            }, &mut expected).unwrap();
+            assert_eq!(actual, expected, "{color:?} {range:?}");
+            assert_ne!(previous.as_ref(), Some(&actual));
+            previous = Some(actual.clone());
+        }
     }
 
     #[test]

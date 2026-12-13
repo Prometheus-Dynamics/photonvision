@@ -380,10 +380,11 @@ pub fn estimate(corners: &[f64; 8], side: f64, k: [f64; 4]) -> Option<(Se3Transf
         undistort_iters: 5,
         lens_model: LensModel::Pinhole,
     };
-    // Eidos's object points are (-h,-h), (h,-h), (h,h), (-h,h); apriltag's corners 3, 2, 1, 0 sit
-    // at those points of apriltag's tag frame. Eidos's pixel convention (-0.5) for its solve.
-    let eidos: [PixelCoordinate; 4] =
-        std::array::from_fn(|j| PixelCoordinate { u: corners[2 * (3 - j)] - 0.5, v: corners[2 * (3 - j) + 1] - 0.5 });
+    // Convert the library's corner order back to printed order and use Eidos's pixel origin.
+    let eidos = apriltag_corners(std::array::from_fn(|i| PixelCoordinate {
+        u: corners[2 * i] - 0.5,
+        v: corners[2 * i + 1] - 0.5,
+    }));
     let solution = solve_square_pnp(&eidos, side, &calibration, PnpRefineConfig::default())?;
     let eidos_corners: [f64; 8] = std::array::from_fn(|i| corners[i] - 0.5);
     let best = solution.best.camera_from_object;

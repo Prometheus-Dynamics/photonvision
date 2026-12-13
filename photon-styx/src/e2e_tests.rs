@@ -150,9 +150,8 @@ fn detects_and_solves_a_tag_through_the_raze_fisheye_calibration() {
     let target = &found.targets[0];
     assert_eq!(target.id, 7);
 
-    // The synthetic renderer uses Eidos's dictionary and marker axes. The
-    // published pose follows the print while the overlay uses the rendered axes.
-    let expected = crate::geometry::pose_array(&crate::tagframe::camera_from_apriltag_tag(&truth));
+    // The published pose must match the rendered print without an extra rotation.
+    let expected = crate::geometry::pose_array(&truth);
     let (dx, dy, dz) = (
         target.best[0] - expected[0],
         target.best[1] - expected[1],
@@ -167,9 +166,9 @@ fn detects_and_solves_a_tag_through_the_raze_fisheye_calibration() {
 
     // The 3D box's far face, from the truth, where the overlay draws it (within a pixel or two).
     let overlay = &found.overlays[0];
-    // The raw dictionary at this pin starts at the printed bottom right.
-    assert_eq!(target.corners[..4], overlay.corners[4..]);
-    assert_eq!(target.corners[4..], overlay.corners[..4]);
+    assert_eq!(target.corners, overlay.corners);
+    // This upright tag projects its top-left corner above and left of the opposite one.
+    assert!(target.corners[0] < target.corners[4] && target.corners[1] < target.corners[5]);
     let top = overlay.top.expect("3D box in 3D mode");
     let true_top = box_top(&truth, SIDE, &calibration).expect("box");
     for i in 0..8 {
@@ -315,8 +314,7 @@ fn detects_and_maps_corners_and_pose_for_all_four_rotations() {
                 z: truth.translation.z,
             },
         };
-        let printed = crate::tagframe::camera_from_apriltag_tag(&expected_se3);
-        let expected = crate::geometry::pose_array(&printed);
+        let expected = crate::geometry::pose_array(&expected_se3);
         let pos_err = (
             (target.best[0] - expected[0]).powi(2)
                 + (target.best[1] - expected[1]).powi(2)

@@ -25,20 +25,20 @@ styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "0
 styx-jpeg = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "035996da5803793174862cfb958727c8f07e9e8c" }
 styx-preview = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "035996da5803793174862cfb958727c8f07e9e8c" }
 styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "035996da5803793174862cfb958727c8f07e9e8c" }
-# Eidos dev 89b28565 uses printed top-left first for AprilTags and pins the same Styx.
-eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "89b2856539a0aba3049720a8937178f2109d59d6", default-features = false }
-eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "89b2856539a0aba3049720a8937178f2109d59d6", default-features = false }
-eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "89b2856539a0aba3049720a8937178f2109d59d6", default-features = false, features = ["std"] }
-eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "89b2856539a0aba3049720a8937178f2109d59d6" }
-eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "89b2856539a0aba3049720a8937178f2109d59d6", default-features = false, features = ["std"] }
-eidos-geometry = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "89b2856539a0aba3049720a8937178f2109d59d6" }
+# Eidos dev 6cf06839 uses printed top-left first for AprilTags and pins the same Styx.
+eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6cf06839a9814ad2dd126d564816c83c66c518e7", default-features = false }
+eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6cf06839a9814ad2dd126d564816c83c66c518e7", default-features = false }
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6cf06839a9814ad2dd126d564816c83c66c518e7", default-features = false, features = ["std"] }
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6cf06839a9814ad2dd126d564816c83c66c518e7" }
+eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6cf06839a9814ad2dd126d564816c83c66c518e7", default-features = false, features = ["std"] }
+eidos-geometry = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6cf06839a9814ad2dd126d564816c83c66c518e7" }
 jni = "0.21"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-eidos-test-fixtures = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "89b2856539a0aba3049720a8937178f2109d59d6", default-features = false, features = ["std"] }
+eidos-test-fixtures = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6cf06839a9814ad2dd126d564816c83c66c518e7", default-features = false, features = ["std"] }
 
 [features]
 # Route N's native adapter (src/adapter): this library also exports the JNI natives of OpenCV's
